@@ -35,6 +35,7 @@ interface ChaptersViewProps {
 }
 
 interface ActiveTurnState {
+  turnId: number;
   frontPage: number;
   underPage: number;
   targetPage: number;
@@ -71,12 +72,20 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const dragSessionRef = useRef<DragSession | null>(null);
   const animControlsRef = useRef<{ stop: () => void } | null>(null);
   const isAnimatingTurnRef = useRef<boolean>(false);
+  const turnSeqRef = useRef<number>(0);
+  const pendingTargetRef = useRef<number | null>(null);
 
-  // GPU MotionValues for 60fps finger-tracked 3D curl without React re-renders
+  // GPU MotionValues: resistAngle belongs strictly to base boundary wobble; flipAngle + turnDirMotion drive the 3D turning sheet
+  const resistAngle = useMotionValue<number>(0);
   const flipAngle = useMotionValue<number>(0);
-  const shadowOpacity = useTransform(flipAngle, [0, 90, 180], [0.38, 0.22, 0]);
-  const frontSheenOpacity = useTransform(flipAngle, [0, 45, 90], [0, 0.22, 0.34]);
-  const spineLiftShadow = useTransform(flipAngle, [0, 90, 180], [0, 0.45, 0.05]);
+  const turnDirMotion = useMotionValue<number>(1);
+  const visualRotateY = useTransform<number, number>(
+    [flipAngle, turnDirMotion],
+    ([angle, dir]) => (dir === -1 ? (angle / 180) * 108 : angle)
+  );
+  const shadowOpacity = useTransform(visualRotateY, [0, 14, 90, 168, 180], [0, 0.32, 0.22, 0.04, 0]);
+  const frontSheenOpacity = useTransform(visualRotateY, [0, 45, 90], [0, 0.18, 0.3]);
+  const spineLiftShadow = useTransform(visualRotateY, [0, 60, 108, 180], [0, 0.36, 0.12, 0.04]);
 
   useEffect(() => {
     setCurrentPageNum(clampMalzamaViewerPage(initialPageNumber));
@@ -141,29 +150,49 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const runProgrammaticFlip = useCallback(
     (targetPage: number) => {
       const safe = clampMalzamaViewerPage(targetPage);
-      if (safe === currentPageNum) return;
+      let basePage = currentPageNum;
 
-      animControlsRef.current?.stop();
-      const direction: BookFlipDirection = safe > currentPageNum ? 1 : -1;
-      const frontPage = direction === 1 ? currentPageNum : safe;
-      const underPage = direction === 1 ? safe : currentPageNum;
+      // If an animation was in-flight, settle its pending target first cleanly
+      if (isAnimatingTurnRef.current) {
+        animControlsRef.current?.stop();
+        isAnimatingTurnRef.current = false;
+        if (pendingTargetRef.current !== null) {
+          basePage = pendingTargetRef.current;
+          commitPage(basePage);
+          pendingTargetRef.current = null;
+        }
+      }
 
+      if (safe === basePage) {
+        setActiveTurn(null);
+        return;
+      }
+
+      const direction: BookFlipDirection = safe > basePage ? 1 : -1;
+      const frontPage = direction === 1 ? basePage : safe;
+      const underPage = direction === 1 ? safe : basePage;
+      const mySeq = ++turnSeqRef.current;
+
+      turnDirMotion.set(direction);
+      pendingTargetRef.current = safe;
       isAnimatingTurnRef.current = true;
-      setActiveTurn({ frontPage, underPage, targetPage: safe, direction });
+      resistAngle.set(0);
       flipAngle.set(direction === 1 ? 0 : 180);
+      setActiveTurn({ turnId: mySeq, frontPage, underPage, targetPage: safe, direction });
 
       animControlsRef.current = animate(flipAngle, direction === 1 ? 180 : 0, {
-        duration: 0.42,
+        duration: 0.38,
         ease: [0.22, 1, 0.36, 1],
         onComplete: () => {
+          if (turnSeqRef.current !== mySeq) return;
+          pendingTargetRef.current = null;
           commitPage(safe);
           setActiveTurn(null);
-          flipAngle.set(0);
           isAnimatingTurnRef.current = false;
         },
       });
     },
-    [commitPage, currentPageNum, flipAngle]
+    [commitPage, currentPageNum, flipAngle, resistAngle, turnDirMotion]
   );
 
   // Keyboard navigation + block print/save/copy/screenshot shortcuts (Point 2 protection)
@@ -255,8 +284,11 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       if (canTurn) {
         const frontPage = dir === 1 ? currentPageNum : target;
         const underPage = dir === 1 ? target : currentPageNum;
-        setActiveTurn({ frontPage, underPage, targetPage: target, direction: dir });
+        const mySeq = ++turnSeqRef.current;
+        turnDirMotion.set(dir);
+        resistAngle.set(0);
         flipAngle.set(dir === 1 ? 0 : 180);
+        setActiveTurn({ turnId: mySeq, frontPage, underPage, targetPage: target, direction: dir });
       }
     }
 
@@ -268,7 +300,11 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       canTurn: session.canTurn,
     });
 
-    flipAngle.set(dragResult.angleDeg);
+    if (session.canTurn) {
+      flipAngle.set(dragResult.angleDeg);
+    } else {
+      resistAngle.set(dragResult.angleDeg);
+    }
   };
 
   const finishPointerDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
@@ -289,7 +325,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     const dir = session.lockedDirection;
 
     if (!session.canTurn) {
-      animate(flipAngle, 0, {
+      animate(resistAngle, 0, {
         duration: 0.22,
         ease: [0.22, 1, 0.36, 1],
       });
@@ -307,17 +343,20 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     const targetPage = dir === 1 ? currentPageNum + 1 : currentPageNum - 1;
     const commit = !cancelled && dragResult.shouldCommit;
     const destinationAngle = commit ? (dir === 1 ? 180 : 0) : dir === 1 ? 0 : 180;
+    const mySeq = turnSeqRef.current;
 
+    pendingTargetRef.current = commit ? targetPage : null;
     isAnimatingTurnRef.current = true;
     animControlsRef.current = animate(flipAngle, destinationAngle, {
-      duration: commit ? 0.3 : 0.22,
+      duration: commit ? 0.28 : 0.2,
       ease: [0.22, 1, 0.36, 1],
       onComplete: () => {
+        if (turnSeqRef.current !== mySeq) return;
+        pendingTargetRef.current = null;
         if (commit) {
           commitPage(targetPage);
         }
         setActiveTurn(null);
-        flipAngle.set(0);
         isAnimatingTurnRef.current = false;
       },
     });
@@ -328,6 +367,21 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     : `الصفحة ${currentPageNum} من ملزمة الكيمياء الثالث — ${activePage?.topicTitle ?? ''}`;
 
   const underlyingPage = activeTurn ? activeTurn.underPage : currentPageNum;
+
+  // Keep current and neighboring pages mounted & GPU-decoded so backward/forward flips never swap img.src mid-paint
+  const cachedBasePages = useMemo(() => {
+    const candidates = [
+      currentPageNum - 1,
+      currentPageNum,
+      currentPageNum + 1,
+      activeTurn?.underPage,
+      activeTurn?.frontPage,
+    ].filter(
+      (p): p is number =>
+        typeof p === 'number' && p >= MALZAMA_COVER_PAGE && p <= MALZAMA_LAST_PAGE
+    );
+    return Array.from(new Set(candidates)).sort((a, b) => a - b);
+  }, [activeTurn, currentPageNum]);
 
   return (
     <section
@@ -372,14 +426,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           className="relative w-full h-full min-h-0 flex items-center justify-center"
           style={{ transformStyle: 'preserve-3d' }}
         >
-          {/* Base / Underlying Page */}
+          {/* Base / Underlying Page Stack (Zero src-swap flash) */}
           <div
             data-testid="malzama-original-page"
             className="relative w-full h-full min-h-0 flex items-center justify-center"
           >
             <motion.div
               style={{
-                rotateY: activeTurn ? 0 : flipAngle,
+                rotateY: resistAngle,
                 transformOrigin: 'right center',
                 transformStyle: 'preserve-3d',
               }}
@@ -399,36 +453,53 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                     className="pointer-events-none absolute inset-0 bg-gradient-to-l from-slate-950/60 via-slate-900/20 to-transparent z-10"
                   />
                 )}
-                <img
-                  src={getMalzamaPageImage(underlyingPage)}
-                  alt={pageAlt}
-                  loading="eager"
-                  decoding="sync"
-                  draggable={false}
-                  className="pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block contrast-[1.02]"
-                />
+                {cachedBasePages.map((pg) => {
+                  const isVisible = pg === underlyingPage;
+                  return (
+                    <img
+                      key={pg}
+                      src={getMalzamaPageImage(pg)}
+                      alt={isVisible ? pageAlt : ''}
+                      aria-hidden={isVisible ? undefined : true}
+                      loading="eager"
+                      decoding="sync"
+                      draggable={false}
+                      className={
+                        isVisible
+                          ? 'pointer-events-none relative z-[2] max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block contrast-[1.02]'
+                          : 'pointer-events-none absolute inset-0 z-0 max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] w-full h-full object-contain opacity-0'
+                      }
+                    />
+                  );
+                })}
               </div>
             </motion.div>
           </div>
 
-          {/* Double-Sided 3D Turning Page Sheet (Follows Finger Angle 0° <-> 180°) */}
+          {/* Double-Sided 3D Turning Page Sheet (Follows Finger Angle Smoothly in Both Directions) */}
           {activeTurn && (
             <div
+              key={activeTurn.turnId}
               data-testid="malzama-3d-flip-sheet"
               className="pointer-events-none absolute inset-0 flex items-center justify-center z-20"
               style={{ transformStyle: 'preserve-3d' }}
             >
               <motion.div
                 style={{
-                  rotateY: flipAngle,
+                  rotateY: visualRotateY,
                   transformOrigin: 'right center',
                   transformStyle: 'preserve-3d',
+                  willChange: 'transform',
                 }}
                 className="relative max-h-full max-w-full flex items-center justify-center"
               >
                 {/* Front Face (0°..90°) */}
                 <div
-                  style={{ backfaceVisibility: 'hidden' }}
+                  style={{
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
+                    transform: 'translateZ(1px)',
+                  }}
                   className="relative max-h-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-white/85 bg-white shadow-[-16px_18px_46px_rgba(15,23,42,0.28)] flex items-center justify-center"
                 >
                   <motion.div
@@ -456,7 +527,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                 <div
                   style={{
                     backfaceVisibility: 'hidden',
-                    transform: 'rotateY(180deg)',
+                    WebkitBackfaceVisibility: 'hidden',
+                    transform: 'rotateY(180deg) translateZ(1px)',
                   }}
                   className="absolute inset-0 rounded-xl sm:rounded-2xl overflow-hidden border border-slate-200/90 bg-[#f8fafc] shadow-[16px_18px_46px_rgba(15,23,42,0.24)] flex items-center justify-center"
                 >
