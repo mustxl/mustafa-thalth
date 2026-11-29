@@ -1,0 +1,75 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Cairo', system-ui, -apple-system, sans-serif;
+    --font-sans: 'IBM Plex Sans Arabic', 'Cairo', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.font-formula {
+  font-family: var(--font-mono);
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Glassmorphism surface layers */
+.glass-panel {
+  @apply bg-white/62 dark:bg-slate-900/55 backdrop-blur-xl border border-white/65 dark:border-white/12 shadow-[0_8px_30px_rgba(14,116,144,0.07)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.42)];
+}
+
+.glass-subtle {
+  @apply bg-white/46 dark:bg-slate-800/42 backdrop-blur-md border border-white/55 dark:border-white/10;
+}
+
+.glass-nav {
+  @apply bg-white/68 dark:bg-slate-950/65 backdrop-blur-2xl border-white/60 dark:border-white/12 shadow-[0_4px_24px_rgba(15,23,42,0.05)] dark:shadow-[0_6px_28px_rgba(0,0,0,0.45)];
+}
+
+.glass-input {
+  @apply bg-white/55 dark:bg-slate-900/55 backdrop-blur-md border border-white/65 dark:border-white/15;
+}
+
+.glass-icon-btn {
+  @apply bg-white/58 dark:bg-slate-900/52 backdrop-blur-xl border border-white/70 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_14px_rgba(14,116,144,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_16px_rgba(0,0,0,0.35)] hover:bg-white/82 dark:hover:bg-slate-800/72;
+}
+
+.glass-select {
+  @apply bg-white/60 dark:bg-slate-900/55 backdrop-blur-xl border border-white/70 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)];
+}
+
+/* Safe area padding for mobile bottom navigation */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
