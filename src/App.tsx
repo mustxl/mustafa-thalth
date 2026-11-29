@@ -59,7 +59,11 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative min-h-screen text-slate-900 dark:text-slate-100 flex flex-col">
+      <div
+        className={`relative text-slate-900 dark:text-slate-100 flex flex-col ${
+          activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+        }`}
+      >
         {/* Ambient Translucent Canvas Mesh for Glassmorphism */}
         <div
           aria-hidden="true"
@@ -80,7 +84,7 @@ export default function App() {
         <main
           className={
             activeTab === 'chapters'
-              ? 'flex-1 w-full flex flex-col'
+              ? 'flex-1 min-h-0 w-full flex flex-col'
               : 'flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 pt-5 pb-24 md:pb-12'
           }
         >
@@ -91,7 +95,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className={activeTab === 'chapters' ? 'flex-1 flex flex-col' : undefined}
+              className={activeTab === 'chapters' ? 'flex-1 min-h-0 flex flex-col' : undefined}
             >
               {activeTab === 'chapters' && (
                 <ChaptersView

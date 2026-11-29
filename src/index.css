@@ -63,6 +63,21 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* Deter image saving, dragging, and long-press callouts on protected Malzama pages */
+.malzama-protected,
+.malzama-protected img {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+@media print {
+  body {
+    display: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

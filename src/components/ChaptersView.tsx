@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'motion/react';
 import { CHAPTERS_DATA } from '../data/chapters';
 import {
   MALZAMA_COVER_PAGE,
@@ -15,9 +15,8 @@ import {
   extractMalzamaPageQAs,
   replaceRomanGroupsWithArabic,
 } from '../data/malzama/index';
+import { computeBookFlipDrag, type BookFlipDirection } from '../utils/bookFlipMath';
 import {
-  ChevronLeft,
-  ChevronRight,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -35,11 +34,22 @@ interface ChaptersViewProps {
   onResetMalzamaPageAnswers: (questionIds: string[]) => void;
 }
 
-interface FlipTransitionState {
-  id: number;
-  fromPage: number;
-  toPage: number;
-  direction: 1 | -1;
+interface ActiveTurnState {
+  frontPage: number;
+  underPage: number;
+  targetPage: number;
+  direction: BookFlipDirection;
+}
+
+interface DragSession {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startTime: number;
+  stageWidth: number;
+  lockedDirection: BookFlipDirection | null;
+  canTurn: boolean;
+  lastDx: number;
 }
 
 export const ChaptersView: React.FC<ChaptersViewProps> = ({
@@ -52,14 +62,21 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const [currentPageNum, setCurrentPageNum] = useState<number>(() =>
     clampMalzamaViewerPage(initialPageNumber)
   );
-  const [flipState, setFlipState] = useState<FlipTransitionState | null>(null);
+  const [activeTurn, setActiveTurn] = useState<ActiveTurnState | null>(null);
   const [isQuestionsOpen, setIsQuestionsOpen] = useState<boolean>(false);
   const [hideVerbatimAnswers, setHideVerbatimAnswers] = useState<boolean>(false);
   const [revealedQAIds, setRevealedQAIds] = useState<string[]>([]);
 
-  const flipTimerRef = useRef<number | null>(null);
-  const flipIdRef = useRef<number>(0);
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const dragSessionRef = useRef<DragSession | null>(null);
+  const animControlsRef = useRef<{ stop: () => void } | null>(null);
+  const isAnimatingTurnRef = useRef<boolean>(false);
+
+  // GPU MotionValues for 60fps finger-tracked 3D curl without React re-renders
+  const flipAngle = useMotionValue<number>(0);
+  const shadowOpacity = useTransform(flipAngle, [0, 90, 180], [0.38, 0.22, 0]);
+  const frontSheenOpacity = useTransform(flipAngle, [0, 45, 90], [0, 0.22, 0.34]);
+  const spineLiftShadow = useTransform(flipAngle, [0, 90, 180], [0, 0.45, 0.05]);
 
   useEffect(() => {
     setCurrentPageNum(clampMalzamaViewerPage(initialPageNumber));
@@ -67,9 +84,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
   useEffect(() => {
     return () => {
-      if (flipTimerRef.current !== null) {
-        window.clearTimeout(flipTimerRef.current);
-      }
+      animControlsRef.current?.stop();
     };
   }, []);
 
@@ -97,59 +112,81 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const totalQuestionsForBadge =
     pageVerbatimQAs.length + (activePage ? activePage.questions.length : 0);
 
-  // Preload adjacent pages for zero-lag 3D flipping
+  // Preload & pre-decode adjacent pages for zero-flash 3D peeling
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const neighbors = [currentPageNum - 1, currentPageNum + 1, currentPageNum + 2];
+    const neighbors = [currentPageNum - 1, currentPageNum, currentPageNum + 1, currentPageNum + 2];
     for (const n of neighbors) {
       if (n >= MALZAMA_COVER_PAGE && n <= MALZAMA_LAST_PAGE) {
         const img = new Image();
         img.src = getMalzamaPageImage(n);
+        if (typeof img.decode === 'function') {
+          img.decode().catch(() => {});
+        }
       }
     }
   }, [currentPageNum]);
 
-  const goToPage = useCallback(
+  const commitPage = useCallback(
+    (nextPage: number) => {
+      const safe = clampMalzamaViewerPage(nextPage);
+      const chId = safe === MALZAMA_COVER_PAGE ? 1 : getChapterIdForMalzamaPage(safe);
+      setCurrentPageNum(safe);
+      setRevealedQAIds([]);
+      onPageChanged(safe, chId);
+    },
+    [onPageChanged]
+  );
+
+  const runProgrammaticFlip = useCallback(
     (targetPage: number) => {
       const safe = clampMalzamaViewerPage(targetPage);
       if (safe === currentPageNum) return;
 
-      const direction: 1 | -1 = safe > currentPageNum ? 1 : -1;
-      const fromPage = currentPageNum;
-      const chId = safe === MALZAMA_COVER_PAGE ? 1 : getChapterIdForMalzamaPage(safe);
+      animControlsRef.current?.stop();
+      const direction: BookFlipDirection = safe > currentPageNum ? 1 : -1;
+      const frontPage = direction === 1 ? currentPageNum : safe;
+      const underPage = direction === 1 ? safe : currentPageNum;
 
-      if (flipTimerRef.current !== null) {
-        window.clearTimeout(flipTimerRef.current);
-      }
+      isAnimatingTurnRef.current = true;
+      setActiveTurn({ frontPage, underPage, targetPage: safe, direction });
+      flipAngle.set(direction === 1 ? 0 : 180);
 
-      flipIdRef.current += 1;
-      setFlipState({
-        id: flipIdRef.current,
-        fromPage,
-        toPage: safe,
-        direction,
+      animControlsRef.current = animate(flipAngle, direction === 1 ? 180 : 0, {
+        duration: 0.42,
+        ease: [0.22, 1, 0.36, 1],
+        onComplete: () => {
+          commitPage(safe);
+          setActiveTurn(null);
+          flipAngle.set(0);
+          isAnimatingTurnRef.current = false;
+        },
       });
-
-      setCurrentPageNum(safe);
-      setRevealedQAIds([]);
-      onPageChanged(safe, chId);
-
-      flipTimerRef.current = window.setTimeout(() => {
-        setFlipState(null);
-        flipTimerRef.current = null;
-      }, 480);
     },
-    [currentPageNum, onPageChanged]
+    [commitPage, currentPageNum, flipAngle]
   );
 
-  // Keyboard navigation (RTL: ArrowLeft = next page, ArrowRight = previous page, Escape = close questions)
+  // Keyboard navigation + block print/save/copy/screenshot shortcuts (Point 2 protection)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const hasModifier = e.ctrlKey || e.metaKey;
+
+      if (
+        e.key === 'PrintScreen' ||
+        (hasModifier && (key === 'p' || key === 's' || key === 'u')) ||
+        (hasModifier && e.shiftKey && (key === 's' || key === 'i' || key === 'c' || key === 'j'))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
       if (e.key === 'Escape' && isQuestionsOpen) {
         setIsQuestionsOpen(false);
         return;
       }
-      if (isQuestionsOpen) return;
+      if (isQuestionsOpen || isAnimatingTurnRef.current) return;
 
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -157,53 +194,151 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         return;
       }
       if (e.key === 'ArrowLeft' && currentPageNum < MALZAMA_LAST_PAGE) {
-        goToPage(currentPageNum + 1);
+        runProgrammaticFlip(currentPageNum + 1);
       } else if (e.key === 'ArrowRight' && currentPageNum > MALZAMA_COVER_PAGE) {
-        goToPage(currentPageNum - 1);
+        runProgrammaticFlip(currentPageNum - 1);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentPageNum, goToPage, isQuestionsOpen]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [currentPageNum, isQuestionsOpen, runProgrammaticFlip]);
 
-  // Horizontal touch/pointer swipe to flip pages smoothly
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+  // Real-time interactive 3D finger/pointer page curl
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isQuestionsOpen || isAnimatingTurnRef.current) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    const stageEl = stageRef.current;
+    const stageWidth = stageEl ? stageEl.getBoundingClientRect().width : 400;
+
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: performance.now(),
+      stageWidth,
+      lockedDirection: null,
+      canTurn: false,
+      lastDx: 0,
+    };
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if synthetic pointer cannot be captured
+    }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointerStartRef.current) return;
-    const dx = e.clientX - pointerStartRef.current.x;
-    const dy = e.clientY - pointerStartRef.current.y;
-    pointerStartRef.current = null;
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
 
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
-    // RTL reading: swipe right (dx > 0) turns forward to next page; swipe left (dx < 0) turns back
-    if (dx > 0 && currentPageNum < MALZAMA_LAST_PAGE) {
-      goToPage(currentPageNum + 1);
-    } else if (dx < 0 && currentPageNum > MALZAMA_COVER_PAGE) {
-      goToPage(currentPageNum - 1);
+    const dx = e.clientX - session.startX;
+    const dy = e.clientY - session.startY;
+    session.lastDx = dx;
+
+    if (!session.lockedDirection) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+        dragSessionRef.current = null;
+        return;
+      }
+
+      // RTL Arabic book: swipe left-to-right (dx > 0) turns forward to next page; right-to-left (dx < 0) turns back
+      const dir: BookFlipDirection = dx > 0 ? 1 : -1;
+      const target = dir === 1 ? currentPageNum + 1 : currentPageNum - 1;
+      const canTurn = target >= MALZAMA_COVER_PAGE && target <= MALZAMA_LAST_PAGE;
+
+      session.lockedDirection = dir;
+      session.canTurn = canTurn;
+
+      if (canTurn) {
+        const frontPage = dir === 1 ? currentPageNum : target;
+        const underPage = dir === 1 ? target : currentPageNum;
+        setActiveTurn({ frontPage, underPage, targetPage: target, direction: dir });
+        flipAngle.set(dir === 1 ? 0 : 180);
+      }
     }
+
+    const dragResult = computeBookFlipDrag({
+      dx,
+      elapsedMs: performance.now() - session.startTime,
+      stageWidth: session.stageWidth,
+      direction: session.lockedDirection,
+      canTurn: session.canTurn,
+    });
+
+    flipAngle.set(dragResult.angleDeg);
+  };
+
+  const finishPointerDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    dragSessionRef.current = null;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+
+    if (!session.lockedDirection) return;
+
+    const dir = session.lockedDirection;
+
+    if (!session.canTurn) {
+      animate(flipAngle, 0, {
+        duration: 0.22,
+        ease: [0.22, 1, 0.36, 1],
+      });
+      return;
+    }
+
+    const dragResult = computeBookFlipDrag({
+      dx: session.lastDx,
+      elapsedMs: performance.now() - session.startTime,
+      stageWidth: session.stageWidth,
+      direction: dir,
+      canTurn: true,
+    });
+
+    const targetPage = dir === 1 ? currentPageNum + 1 : currentPageNum - 1;
+    const commit = !cancelled && dragResult.shouldCommit;
+    const destinationAngle = commit ? (dir === 1 ? 180 : 0) : dir === 1 ? 0 : 180;
+
+    isAnimatingTurnRef.current = true;
+    animControlsRef.current = animate(flipAngle, destinationAngle, {
+      duration: commit ? 0.3 : 0.22,
+      ease: [0.22, 1, 0.36, 1],
+      onComplete: () => {
+        if (commit) {
+          commitPage(targetPage);
+        }
+        setActiveTurn(null);
+        flipAngle.set(0);
+        isAnimatingTurnRef.current = false;
+      },
+    });
   };
 
   const pageAlt = isCoverPage
     ? 'غلاف ملزمة الكيمياء الثالث — الأستاذ مصطفى الأعرجي'
     : `الصفحة ${currentPageNum} من ملزمة الكيمياء الثالث — ${activePage?.topicTitle ?? ''}`;
 
-  // Determine static underlying sheet + turning 3D sheet during a flip
-  const baseDisplayPage =
-    flipState && flipState.direction === -1 ? flipState.fromPage : currentPageNum;
+  const underlyingPage = activeTurn ? activeTurn.underPage : currentPageNum;
 
   return (
     <section
       aria-label="عارض الملزمة بملء الشاشة"
       data-testid="malzama-fullscreen-viewer"
-      className="relative flex-1 w-full h-[calc(100dvh-3.25rem)] md:h-[calc(100dvh-4rem)] overflow-hidden grid grid-rows-[minmax(0,1fr)_auto] justify-items-center select-none px-2 sm:px-6 pt-2 pb-[4.6rem] md:pb-3 gap-2"
-      onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerUp}
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      className="malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center select-none px-0.5 sm:px-2 pt-0.5 pb-[4.2rem] md:pb-1"
     >
       {/* Top Area: Questions Icon ONLY (أيقونة الأسئلة فقط في الأعلى) */}
-      <div className="absolute top-2.5 left-3 sm:top-3.5 sm:left-5 z-30">
+      <div className="absolute top-2 left-2.5 sm:top-3 sm:left-4 z-30">
         <button
           type="button"
           onClick={() => setIsQuestionsOpen(true)}
@@ -213,7 +348,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               : `أسئلة صفحة ${currentPageNum}`
           }
           data-testid="malzama-top-questions-btn"
-          className="relative min-h-[46px] min-w-[46px] w-12 h-12 rounded-2xl glass-icon-btn text-sky-700 dark:text-sky-300 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500"
+          className="relative min-h-[44px] min-w-[44px] w-11 h-11 rounded-2xl glass-icon-btn text-sky-700 dark:text-sky-300 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500"
         >
           <HelpCircle strokeWidth={2.1} className="w-6 h-6" />
           {totalQuestionsForBadge > 0 && (
@@ -222,111 +357,131 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         </button>
       </div>
 
-      {/* 3D Perspective Book Stage */}
+      {/* Interactive Finger-Tracked 3D Book Stage — Maximized Full-Screen Size */}
       <div
-        className="relative w-full h-full min-h-0 max-w-[960px] flex items-center justify-center py-1"
-        style={{ perspective: '2000px' }}
+        ref={stageRef}
+        data-testid="malzama-book-stage"
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={(e) => finishPointerDrag(e, false)}
+        onPointerCancel={(e) => finishPointerDrag(e, true)}
+        style={{ perspective: '2200px', touchAction: 'none' }}
+        className="relative w-full h-full min-h-0 flex items-center justify-center cursor-grab active:cursor-grabbing"
       >
         <div
           className="relative w-full h-full min-h-0 flex items-center justify-center"
           style={{ transformStyle: 'preserve-3d' }}
         >
-          {/* Base Visible Page */}
+          {/* Base / Underlying Page */}
           <div
             data-testid="malzama-original-page"
             className="relative w-full h-full min-h-0 flex items-center justify-center"
           >
-            <div className="relative max-h-full max-w-full rounded-2xl overflow-hidden border border-white/80 dark:border-white/15 bg-white shadow-[0_18px_48px_rgba(15,23,42,0.16)] dark:shadow-[0_22px_54px_rgba(0,0,0,0.6)] flex items-center justify-center">
-              {/* Subtle realistic book spine crease highlight on the right side (RTL spine) */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-slate-900/12 via-slate-900/4 to-transparent z-10"
-              />
-              <img
-                src={getMalzamaPageImage(baseDisplayPage)}
-                alt={pageAlt}
-                loading="eager"
-                decoding="async"
-                draggable={false}
-                className="max-h-[calc(100dvh-11.2rem)] md:max-h-[calc(100dvh-8.5rem)] max-w-full w-auto h-auto object-contain block contrast-[1.02]"
-              />
-            </div>
+            <motion.div
+              style={{
+                rotateY: activeTurn ? 0 : flipAngle,
+                transformOrigin: 'right center',
+                transformStyle: 'preserve-3d',
+              }}
+              className="relative h-full w-full flex items-center justify-center"
+            >
+              <div className="relative max-h-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-white/80 dark:border-white/15 bg-white shadow-[0_18px_48px_rgba(15,23,42,0.16)] dark:shadow-[0_22px_54px_rgba(0,0,0,0.6)] flex items-center justify-center">
+                {/* Realistic book spine crease on the right edge (RTL binding) */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-slate-900/14 via-slate-900/4 to-transparent z-10"
+                />
+                {/* Dynamic shadow cast by the lifting sheet onto the page underneath */}
+                {activeTurn && (
+                  <motion.div
+                    aria-hidden="true"
+                    style={{ opacity: shadowOpacity }}
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-l from-slate-950/60 via-slate-900/20 to-transparent z-10"
+                  />
+                )}
+                <img
+                  src={getMalzamaPageImage(underlyingPage)}
+                  alt={pageAlt}
+                  loading="eager"
+                  decoding="sync"
+                  draggable={false}
+                  className="pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block contrast-[1.02]"
+                />
+              </div>
+            </motion.div>
           </div>
 
-          {/* 3D Turning Page Overlay (GPU rotateY around RTL spine) */}
-          <AnimatePresence>
-            {flipState && (
+          {/* Double-Sided 3D Turning Page Sheet (Follows Finger Angle 0° <-> 180°) */}
+          {activeTurn && (
+            <div
+              data-testid="malzama-3d-flip-sheet"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center z-20"
+              style={{ transformStyle: 'preserve-3d' }}
+            >
               <motion.div
-                key={`flip-${flipState.id}`}
-                data-testid="malzama-3d-flip-sheet"
-                initial={{
-                  rotateY: flipState.direction === 1 ? 0 : 108,
-                  opacity: flipState.direction === 1 ? 1 : 0.92,
-                  scale: flipState.direction === 1 ? 1 : 0.98,
-                }}
-                animate={{
-                  rotateY: flipState.direction === 1 ? 108 : 0,
-                  opacity: flipState.direction === 1 ? 0 : 1,
-                  scale: 1,
-                }}
-                exit={{ opacity: 0 }}
-                transition={{
-                  duration: 0.44,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
                 style={{
+                  rotateY: flipAngle,
                   transformOrigin: 'right center',
                   transformStyle: 'preserve-3d',
-                  backfaceVisibility: 'hidden',
                 }}
-                className="pointer-events-none absolute inset-0 flex items-center justify-center z-20"
+                className="relative max-h-full max-w-full flex items-center justify-center"
               >
-                <div className="relative max-h-full max-w-full rounded-2xl overflow-hidden border border-white/85 bg-white shadow-[-18px_20px_48px_rgba(15,23,42,0.28)] flex items-center justify-center">
-                  {/* Dynamic curl lighting gradient during 3D page turn */}
-                  <div
+                {/* Front Face (0°..90°) */}
+                <div
+                  style={{ backfaceVisibility: 'hidden' }}
+                  className="relative max-h-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-white/85 bg-white shadow-[-16px_18px_46px_rgba(15,23,42,0.28)] flex items-center justify-center"
+                >
+                  <motion.div
                     aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-r from-slate-900/18 via-transparent to-white/25 z-10"
+                    style={{ opacity: frontSheenOpacity }}
+                    className="absolute inset-0 bg-gradient-to-r from-slate-900/35 via-white/25 to-slate-900/15 z-10"
+                  />
+                  <motion.div
+                    aria-hidden="true"
+                    style={{ opacity: spineLiftShadow }}
+                    className="absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-slate-950/40 to-transparent z-10"
                   />
                   <img
-                    src={getMalzamaPageImage(
-                      flipState.direction === 1 ? flipState.fromPage : flipState.toPage
-                    )}
+                    src={getMalzamaPageImage(activeTurn.frontPage)}
                     alt=""
                     aria-hidden="true"
+                    loading="eager"
+                    decoding="sync"
                     draggable={false}
-                    className="max-h-[calc(100dvh-11.2rem)] md:max-h-[calc(100dvh-8.5rem)] max-w-full w-auto h-auto object-contain block"
+                    className="pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block"
+                  />
+                </div>
+
+                {/* Reverse Paper Back-Face (90°..180°) */}
+                <div
+                  style={{
+                    backfaceVisibility: 'hidden',
+                    transform: 'rotateY(180deg)',
+                  }}
+                  className="absolute inset-0 rounded-xl sm:rounded-2xl overflow-hidden border border-slate-200/90 bg-[#f8fafc] shadow-[16px_18px_46px_rgba(15,23,42,0.24)] flex items-center justify-center"
+                >
+                  <img
+                    src={getMalzamaPageImage(activeTurn.frontPage)}
+                    alt=""
+                    aria-hidden="true"
+                    loading="eager"
+                    decoding="sync"
+                    draggable={false}
+                    className="pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block opacity-[0.14] -scale-x-100"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-l from-slate-900/16 via-transparent to-white/60"
                   />
                 </div>
               </motion.div>
-            )}
-          </AnimatePresence>
+            </div>
+          )}
         </div>
-
-        {/* Previous Page Button (Right side in RTL) */}
-        <button
-          type="button"
-          disabled={currentPageNum <= MALZAMA_COVER_PAGE}
-          onClick={() => goToPage(currentPageNum - 1)}
-          aria-label="الصفحة السابقة"
-          className="absolute right-0.5 sm:right-2 top-1/2 -translate-y-1/2 z-20 min-h-[48px] min-w-[44px] w-11 h-12 rounded-2xl glass-icon-btn disabled:opacity-25 disabled:pointer-events-none text-slate-800 dark:text-slate-100 flex items-center justify-center transition-all duration-150 active:scale-[0.94]"
-        >
-          <ChevronRight strokeWidth={2.2} className="w-6 h-6" />
-        </button>
-
-        {/* Next Page Button (Left side in RTL) */}
-        <button
-          type="button"
-          disabled={currentPageNum >= MALZAMA_LAST_PAGE}
-          onClick={() => goToPage(currentPageNum + 1)}
-          aria-label="الصفحة التالية"
-          className="absolute left-0.5 sm:left-2 top-1/2 -translate-y-1/2 z-20 min-h-[48px] min-w-[44px] w-11 h-12 rounded-2xl bg-sky-600/90 hover:bg-sky-600 backdrop-blur-xl border border-sky-300/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_8px_22px_rgba(2,132,199,0.28)] disabled:opacity-25 disabled:pointer-events-none text-white flex items-center justify-center transition-all duration-150 active:scale-[0.94]"
-        >
-          <ChevronLeft strokeWidth={2.2} className="w-6 h-6" />
-        </button>
       </div>
 
-      {/* Non-overlapping Bottom Page Indicator & Quick Jump (Keeps TOP strictly Questions-icon-only) */}
-      <div className="shrink-0 z-20 flex items-center gap-2 px-3.5 py-1.5 rounded-xl glass-nav border">
+      {/* Compact Translucent Page Counter Overlay (Bottom Edge, Zero Clutter) */}
+      <div className="absolute bottom-[4.45rem] md:bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-3 py-1 rounded-xl glass-nav border">
         <label htmlFor="malzama-quick-page" className="sr-only">
           الانتقال السريع إلى صفحة
         </label>
@@ -334,8 +489,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           id="malzama-quick-page"
           aria-label="الانتقال السريع إلى صفحة"
           value={currentPageNum}
-          onChange={(e) => goToPage(Number(e.target.value))}
-          className="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
+          onChange={(e) => runProgrammaticFlip(Number(e.target.value))}
+          className="bg-transparent text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
         >
           <option value={1} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
             ص 1 · الغلاف
@@ -432,7 +587,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                 type="button"
                                 onClick={() => {
                                   setIsQuestionsOpen(false);
-                                  goToPage(startPage);
+                                  runProgrammaticFlip(startPage);
                                 }}
                                 className="min-h-[52px] p-3.5 rounded-xl glass-subtle hover:border-sky-500 text-right flex items-center justify-between gap-2 transition-all duration-150"
                               >
