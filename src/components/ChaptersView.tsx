@@ -16,11 +16,12 @@ import {
   replaceRomanGroupsWithArabic,
 } from '../data/malzama/index';
 import { computeBookFlipDrag, type BookFlipDirection } from '../utils/bookFlipMath';
+import { sanitizeHttpUrl, type ControlLinkSlot } from '../utils/controlLinks';
 import {
   CheckCircle2,
+  ExternalLink,
   Eye,
   EyeOff,
-  HelpCircle,
   RotateCcw,
   X,
   XCircle,
@@ -29,6 +30,7 @@ import {
 interface ChaptersViewProps {
   initialPageNumber?: number;
   malzamaAnswers: Record<string, string>;
+  controlLinks?: ControlLinkSlot[];
   onPageChanged: (pageNumber: number, chapterId: number) => void;
   onSelectMalzamaAnswer: (questionId: string, option: string) => void;
   onResetMalzamaPageAnswers: (questionIds: string[]) => void;
@@ -56,6 +58,7 @@ interface DragSession {
 export const ChaptersView: React.FC<ChaptersViewProps> = ({
   initialPageNumber = MALZAMA_COVER_PAGE,
   malzamaAnswers,
+  controlLinks = [],
   onPageChanged,
   onSelectMalzamaAnswer,
   onResetMalzamaPageAnswers,
@@ -391,24 +394,61 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       onDragStart={(e) => e.preventDefault()}
       className="malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center select-none px-0.5 sm:px-2 pt-0.5 pb-[4.2rem] md:pb-1"
     >
-      {/* Top Area: Questions Icon ONLY (أيقونة الأسئلة فقط في الأعلى) */}
-      <div className="absolute top-2 left-2.5 sm:top-3 sm:left-4 z-30">
+      {/* Top Bar: "أختبر معلوماتك" on Left + Up to 4 Configured Control Link Icons Beside It */}
+      <div
+        dir="ltr"
+        className="pointer-events-none absolute top-2 left-2.5 right-2.5 sm:top-3 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-2"
+      >
         <button
           type="button"
           onClick={() => setIsQuestionsOpen(true)}
           aria-label={
             isCoverPage
-              ? 'أسئلة الملزمة وفهرس الفصول'
-              : `أسئلة صفحة ${currentPageNum}`
+              ? 'أختبر معلوماتك — فهرس الفصول'
+              : `أختبر معلوماتك — أسئلة صفحة ${currentPageNum}`
           }
           data-testid="malzama-top-questions-btn"
-          className="relative min-h-[44px] min-w-[44px] w-11 h-11 rounded-2xl glass-icon-btn text-sky-700 dark:text-sky-300 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500"
+          className="pointer-events-auto relative min-h-[40px] sm:min-h-[42px] px-3 sm:px-3.5 py-2 rounded-xl glass-icon-btn text-sky-700 dark:text-sky-300 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-sky-500"
         >
-          <HelpCircle strokeWidth={2.1} className="w-6 h-6" />
+          <span>أختبر معلوماتك</span>
           {totalQuestionsForBadge > 0 && (
             <span className="sr-only">({totalQuestionsForBadge} سؤال)</span>
           )}
         </button>
+
+        {controlLinks.some((slot) => Boolean(sanitizeHttpUrl(slot.url))) && (
+          <div
+            data-testid="malzama-top-links"
+            className="pointer-events-auto flex items-center gap-1.5 sm:gap-2.5"
+          >
+            {controlLinks.slice(0, 4).map((slot) => {
+              const safeUrl = sanitizeHttpUrl(slot.url);
+              if (!safeUrl) return null;
+              return (
+                <a
+                  key={slot.id}
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid={`malzama-top-link-${slot.id}`}
+                  aria-label={`رابط ${slot.id}`}
+                  className="w-11 h-10 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500"
+                >
+                  {slot.iconDataUrl ? (
+                    <img
+                      src={slot.iconDataUrl}
+                      alt={`أيقونة الرابط ${slot.id}`}
+                      draggable={false}
+                      className="w-full h-full object-cover rounded-[10px]"
+                    />
+                  ) : (
+                    <ExternalLink className="w-4 h-4 text-sky-700 dark:text-sky-300" />
+                  )}
+                </a>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Interactive Finger-Tracked 3D Book Stage — Maximized Full-Screen Size */}

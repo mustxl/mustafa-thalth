@@ -3,18 +3,43 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { HeaderNav, type AppTab } from './components/HeaderNav';
 import { ChaptersView } from './components/ChaptersView';
 import { LabsView, type LabTool } from './components/LabsView';
+import { ControlPanelView } from './components/ControlPanelView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import type { User } from 'firebase/auth';
+import { subscribeToAuth, subscribeToControlLinks } from './firebase';
 import {
   loadProgressFromStorage,
   saveProgressToStorage,
   resetMalzamaPageAnswers,
   type StudyProgressState,
 } from './utils/studyProgress';
+import {
+  loadControlLinksCache,
+  saveControlLinksCache,
+  type ControlLinkSlot,
+} from './utils/controlLinks';
 
 export default function App() {
   const [progress, setProgress] = useState<StudyProgressState>(() => loadProgressFromStorage());
   const [activeTab, setActiveTab] = useState<AppTab>('chapters');
   const [labTool, setLabTool] = useState<LabTool>('atomic');
+  const [controlLinks, setControlLinks] = useState<ControlLinkSlot[]>(() => loadControlLinksCache());
+  const [controlAuthToken, setControlAuthToken] = useState<string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    const unsubLinks = subscribeToControlLinks((cloudLinks) => {
+      setControlLinks(cloudLinks);
+      saveControlLinksCache(cloudLinks);
+    });
+    const unsubAuth = subscribeToAuth((user) => {
+      setFirebaseUser(user);
+    });
+    return () => {
+      unsubLinks();
+      unsubAuth();
+    };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -101,6 +126,7 @@ export default function App() {
                 <ChaptersView
                   initialPageNumber={progress.lastMalzamaPage}
                   malzamaAnswers={progress.malzamaAnswers}
+                  controlLinks={controlLinks}
                   onPageChanged={handleMalzamaPageChanged}
                   onSelectMalzamaAnswer={handleSelectMalzamaAnswer}
                   onResetMalzamaPageAnswers={handleResetMalzamaPageAnswers}
@@ -109,6 +135,20 @@ export default function App() {
 
               {activeTab === 'labs' && (
                 <LabsView key={`lab-${labTool}`} initialTool={labTool} onSelectTool={setLabTool} />
+              )}
+
+              {activeTab === 'control' && (
+                <ControlPanelView
+                  links={controlLinks}
+                  authToken={controlAuthToken}
+                  firebaseUser={firebaseUser}
+                  onAuthenticated={setControlAuthToken}
+                  onLogout={() => setControlAuthToken(null)}
+                  onLinksUpdated={(updated) => {
+                    setControlLinks(updated);
+                    saveControlLinksCache(updated);
+                  }}
+                />
               )}
             </motion.div>
           </AnimatePresence>

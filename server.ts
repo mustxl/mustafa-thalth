@@ -1,10 +1,20 @@
 import express from 'express';
 import http from 'http';
 import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { answerFromLocalCurriculum } from './src/utils/studyProgress.ts';
+import {
+  CONTROL_SLOTS_COUNT,
+  createEmptyControlSlots,
+  isSafeImageDataUrl,
+  sanitizeControlSlots,
+  sanitizeHttpUrl,
+  type ControlLinkSlot,
+} from './src/utils/controlLinks.ts';
 
 dotenv.config();
 
@@ -13,6 +23,108 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
+
+const CONTROL_DATA_DIR = path.resolve(__dirname, 'data');
+const CONTROL_LINKS_FILE = path.resolve(CONTROL_DATA_DIR, 'control-links.json');
+const CONTROL_PASS_SALT = 'mustafa_chem_ctrl_v1';
+const CONTROL_PASS_SCRYPT_HEX =
+  '364fbccc494f4ba055b50c6ed8d52d71046d6f97d66b006e9db3d9f2e5318ffe1f5ffe3c3099a0b5f2be5375dbbf763e1324ab11ca1282a8019f58697c26d4f6';
+const SESSION_SIGNING_SECRET =
+  process.env.CONTROL_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+
+const loginAttempts = new Map<string, { failures: number; resetAt: number }>();
+
+function readPersistedControlLinks(): ControlLinkSlot[] {
+  try {
+    if (!fs.existsSync(CONTROL_LINKS_FILE)) {
+      return createEmptyControlSlots();
+    }
+    const raw = fs.readFileSync(CONTROL_LINKS_FILE, 'utf8');
+    return sanitizeControlSlots(JSON.parse(raw));
+  } catch {
+    return createEmptyControlSlots();
+  }
+}
+
+let cachedControlLinks: ControlLinkSlot[] = readPersistedControlLinks();
+
+function writePersistedControlLinks(slots: ControlLinkSlot[]): void {
+  cachedControlLinks = slots;
+  try {
+    fs.mkdirSync(CONTROL_DATA_DIR, { recursive: true });
+    const tempFile = path.resolve(CONTROL_DATA_DIR, `control-links.${process.pid}.tmp`);
+    fs.writeFileSync(tempFile, JSON.stringify(slots, null, 2), 'utf8');
+    fs.renameSync(tempFile, CONTROL_LINKS_FILE);
+  } catch {
+    // Keep in-memory state if container filesystem is read-only
+  }
+}
+
+function timingSafeSha256Equal(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function verifyControlPassword(candidate: string): boolean {
+  if (!candidate || candidate.length > 256) return false;
+  const envPass = process.env.CONTROL_PANEL_PASSWORD?.trim();
+  if (envPass) {
+    return timingSafeSha256Equal(candidate, envPass);
+  }
+  const derived = crypto.scryptSync(candidate, CONTROL_PASS_SALT, 64);
+  const expected = Buffer.from(CONTROL_PASS_SCRYPT_HEX, 'hex');
+  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+}
+
+function issueControlSessionToken(): string {
+  const now = Date.now();
+  const payload = Buffer.from(
+    JSON.stringify({ role: 'control_admin', iat: now, exp: now + SESSION_TTL_MS }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyControlSessionToken(authHeader: string | undefined): boolean {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice('Bearer '.length).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return false;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      role?: unknown;
+      exp?: unknown;
+    };
+    return (
+      parsed.role === 'control_admin' &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    );
+  } catch {
+    return false;
+  }
+}
 
 const SYSTEM_INSTRUCTIONS: Record<string, string> = {
   explain: `أنت مدرس كيمياء عراقي خبير متخصص في منهج الكيمياء للصف الثالث المتوسط (الكتاب المنهجي الرسمي وملزمة الأستاذ مصطفى الأعرجي).
@@ -34,16 +146,89 @@ interface IncomingMessage {
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+  app.use(express.json({ limit: '1.5mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, hasKey: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/control/links', (_req, res) => {
+    res.json({ links: cachedControlLinks });
+  });
+
+  app.post('/api/control/login', (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const record = loginAttempts.get(ip);
+    if (record && record.resetAt > now && record.failures >= LOGIN_MAX_FAILURES) {
+      return res.status(429).json({
+        error: 'تم تجاوز عدد المحاولات المسموح به. يرجى المحاولة لاحقاً.',
+      });
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!verifyControlPassword(password)) {
+      const nextRecord =
+        record && record.resetAt > now
+          ? { failures: record.failures + 1, resetAt: record.resetAt }
+          : { failures: 1, resetAt: now + LOGIN_WINDOW_MS };
+      loginAttempts.set(ip, nextRecord);
+      return res.status(401).json({
+        error: 'كلمة المرور غير صحيحة.',
+      });
+    }
+
+    loginAttempts.delete(ip);
+    return res.json({ token: issueControlSessionToken() });
+  });
+
+  app.put('/api/control/links', (req, res) => {
+    if (!verifyControlSessionToken(req.headers.authorization)) {
+      return res.status(401).json({
+        error: 'انتهت جلسة التحكم. يرجى إدخال كلمة المرور مجدداً.',
+      });
+    }
+
+    const rawSlots = req.body?.links;
+    if (!Array.isArray(rawSlots) || rawSlots.length > CONTROL_SLOTS_COUNT) {
+      return res.status(400).json({ error: 'تنسيق الروابط غير صالح.' });
+    }
+
+    for (let i = 0; i < rawSlots.length; i++) {
+      const item = rawSlots[i];
+      if (!item || typeof item !== 'object') {
+        return res.status(400).json({ error: 'بيانات الخانة غير صالحة.' });
+      }
+      const urlCheck = sanitizeHttpUrl((item as Record<string, unknown>).url);
+      if (urlCheck === null) {
+        return res.status(400).json({
+          error: `الرابط في الخانة ${i + 1} غير صالح. يرجى إدخال رابط يبدأ بـ https:// أو http://`,
+        });
+      }
+      const iconCheck = isSafeImageDataUrl((item as Record<string, unknown>).iconDataUrl);
+      if (!iconCheck) {
+        return res.status(400).json({
+          error: `صورة الأيقونة في الخانة ${i + 1} غير صالحة أو كبيرة جداً.`,
+        });
+      }
+    }
+
+    const normalized = sanitizeControlSlots(rawSlots);
+    writePersistedControlLinks(normalized);
+    return res.json({ links: normalized });
   });
 
   app.post('/api/chat', async (req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;
     const { message, history = [], mode = 'explain', thinkingMode = false } = req.body ?? {};
-    if (typeof message !== 'string' || !message.trim()) {
+    if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
       return res.status(400).json({ error: 'يرجى كتابة سؤال كيميائي واضح قبل الإرسال.' });
     }
 

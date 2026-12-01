@@ -1,9 +1,9 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { BookOpen, FlaskConical, Moon, Sun } from 'lucide-react';
+import { BookOpen, FlaskConical, Moon, Settings, Sun } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type AppTab = 'chapters' | 'labs';
+export type AppTab = 'chapters' | 'labs' | 'control';
 
 interface HeaderNavProps {
   activeTab: AppTab;
@@ -15,6 +15,7 @@ interface HeaderNavProps {
 const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'chapters', label: 'الملزمة', icon: BookOpen },
   { id: 'labs', label: 'المختبر', icon: FlaskConical },
+  { id: 'control', label: 'التحكم', icon: Settings },
 ];
 
 export const HeaderNav: React.FC<HeaderNavProps> = ({
@@ -91,7 +92,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
         aria-label="شريط التنقل السفلي"
         className="md:hidden fixed bottom-2.5 left-3 right-3 z-40 rounded-2xl border glass-nav pb-safe"
       >
-        <div className="grid grid-cols-2 items-center h-14 px-1.5">
+        <div className="grid grid-cols-3 items-center h-14 px-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

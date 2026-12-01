@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlotId(slotId) {
+      return slotId is string && slotId.size() == 1 && slotId.matches('^[1-4]$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'm2012811@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidControlLinkSlot(data, slotId) {
+      return data.keys().hasAll(['slotNumber', 'url', 'iconDataUrl', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['slotNumber', 'url', 'iconDataUrl', 'updatedBy', 'updatedAt'])
+        && data.slotNumber is int
+        && data.slotNumber >= 1
+        && data.slotNumber <= 4
+        && string(data.slotNumber) == slotId
+        && data.url is string
+        && data.url.size() <= 2048
+        && (data.url == '' || data.url.matches('^https?://[^\\s/$.?#].[^\\s]*$'))
+        && data.iconDataUrl is string
+        && data.iconDataUrl.size() <= 280000
+        && (data.iconDataUrl == '' || data.iconDataUrl.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$'))
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    match /controlLinks/{slotId} {
+      allow get: if isValidSlotId(slotId);
+      allow list: if false;
+      allow create: if isValidSlotId(slotId)
+        && isValidControlLinkSlot(incoming(), slotId)
+        && isAdmin();
+      allow update: if isValidSlotId(slotId)
+        && isValidControlLinkSlot(incoming(), slotId)
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'slotNumber',
+          'url',
+          'iconDataUrl',
+          'updatedBy',
+          'updatedAt'
+        ]);
+      allow delete: if isValidSlotId(slotId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

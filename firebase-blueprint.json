@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "ControlLinkSlot": {
+      "title": "ControlLinkSlot",
+      "description": "A single top-bar quick link slot (1 to 4) with a validated external URL and uploaded raster icon image",
+      "type": "object",
+      "properties": {
+        "slotNumber": {
+          "type": "number",
+          "description": "Slot position from 1 to 4"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^$|^https?://",
+          "description": "Target http/https URL or empty string when cleared"
+        },
+        "iconDataUrl": {
+          "type": "string",
+          "maxLength": 280000,
+          "pattern": "^$|^data:image/(png|jpeg|jpg|webp|gif);base64,",
+          "description": "Base64 raster image data URL for the slot icon or empty string"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Authenticated admin user UID who last updated the slot"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last modification"
+        }
+      },
+      "required": [
+        "slotNumber",
+        "url",
+        "iconDataUrl",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator role document",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Administrator email"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": [
+        "email",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/controlLinks/{slotId}": {
+      "schema": {
+        "$ref": "#/entities/ControlLinkSlot"
+      },
+      "description": "Publicly readable top-bar link slots (documents 1..4) shown above the Malzama viewer; writable only by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Administrator role marker documents."
+    }
+  }
+}
