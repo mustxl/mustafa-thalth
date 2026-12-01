@@ -55,6 +55,23 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['message', 'authorName', 'visibility', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['message', 'authorName', 'visibility', 'createdBy', 'createdAt'])
+        && data.message is string
+        && data.message.size() >= 1
+        && data.message.size() <= 2000
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && data.visibility is string
+        && data.visibility == 'public'
+        && data.createdBy is string
+        && data.createdBy.size() <= 128
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
     match /controlLinks/{slotId} {
       allow get: if isValidSlotId(slotId);
       allow list: if false;
@@ -72,6 +89,25 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidSlotId(slotId) && isAdmin();
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && existing().visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+      allow create: if isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && isAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'message',
+          'authorName'
+        ]);
+      allow delete: if isValidId(announcementId) && isAdmin();
     }
 
     match /admins/{userId} {

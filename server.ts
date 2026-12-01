@@ -26,6 +26,9 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 const CONTROL_DATA_DIR = path.resolve(__dirname, 'data');
 const CONTROL_LINKS_FILE = path.resolve(CONTROL_DATA_DIR, 'control-links.json');
+const CONTROL_ADMIN_EMAIL_SALT = 'mustafa_chem_admin_email_v1';
+const CONTROL_ADMIN_EMAIL_SCRYPT_HEX =
+  'e19fcf7b8b21c688a54df4a32d2d8d612584849c1e5f49d3992b202b79e574d7f58bbae4346cbfea1bbac1f3111fe5fb08f7aa7ad9a16226370d05bbd39d09dd';
 const CONTROL_PASS_SALT = 'mustafa_chem_ctrl_v1';
 const CONTROL_PASS_SCRYPT_HEX =
   '364fbccc494f4ba055b50c6ed8d52d71046d6f97d66b006e9db3d9f2e5318ffe1f5ffe3c3099a0b5f2be5375dbbf763e1324ab11ca1282a8019f58697c26d4f6';
@@ -69,9 +72,34 @@ function timingSafeSha256Equal(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function getValidEnvOverride(raw: string | undefined, requireEmail = false): string | null {
+  const val = raw?.trim();
+  if (!val) return null;
+  const lower = val.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'none' || val.startsWith('MY_')) {
+    return null;
+  }
+  if (requireEmail && (!lower.includes('@') || !lower.includes('.'))) {
+    return null;
+  }
+  return val;
+}
+
+function verifyControlAdminEmail(candidate: string): boolean {
+  const normalized = candidate.trim().toLowerCase();
+  if (!normalized || normalized.length > 254) return false;
+  const envEmail = getValidEnvOverride(process.env.CONTROL_ADMIN_EMAIL, true)?.toLowerCase();
+  if (envEmail) {
+    return timingSafeSha256Equal(normalized, envEmail);
+  }
+  const derived = crypto.scryptSync(normalized, CONTROL_ADMIN_EMAIL_SALT, 64);
+  const expected = Buffer.from(CONTROL_ADMIN_EMAIL_SCRYPT_HEX, 'hex');
+  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+}
+
 function verifyControlPassword(candidate: string): boolean {
   if (!candidate || candidate.length > 256) return false;
-  const envPass = process.env.CONTROL_PANEL_PASSWORD?.trim();
+  const envPass = getValidEnvOverride(process.env.CONTROL_PANEL_PASSWORD, false);
   if (envPass) {
     return timingSafeSha256Equal(candidate, envPass);
   }
@@ -173,15 +201,33 @@ async function startServer() {
       });
     }
 
+    const action = typeof req.body?.action === 'string' ? req.body.action : 'login';
+    const email = typeof req.body?.email === 'string' ? req.body.email : '';
+
+    if (action === 'verify-admin-email') {
+      if (!verifyControlAdminEmail(email)) {
+        const nextRecord =
+          record && record.resetAt > now
+            ? { failures: record.failures + 1, resetAt: record.resetAt }
+            : { failures: 1, resetAt: now + LOGIN_WINDOW_MS };
+        loginAttempts.set(ip, nextRecord);
+        return res.status(403).json({
+          authorized: false,
+          error: 'هذا البريد الإلكتروني غير مخوّل للدخول إلى قسم التحكم.',
+        });
+      }
+      return res.json({ authorized: true });
+    }
+
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!verifyControlPassword(password)) {
+    if (!verifyControlAdminEmail(email) || !verifyControlPassword(password)) {
       const nextRecord =
         record && record.resetAt > now
           ? { failures: record.failures + 1, resetAt: record.resetAt }
           : { failures: 1, resetAt: now + LOGIN_WINDOW_MS };
       loginAttempts.set(ip, nextRecord);
       return res.status(401).json({
-        error: 'كلمة المرور غير صحيحة.',
+        error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
       });
     }
 

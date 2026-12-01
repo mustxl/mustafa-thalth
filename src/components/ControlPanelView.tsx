@@ -9,11 +9,16 @@ import {
   Link2,
   Lock,
   LogOut,
+  Mail,
+  Megaphone,
   Save,
+  Send,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import {
+  deleteAnnouncementFromFirestore,
+  publishAnnouncementToFirestore,
   saveControlLinksToFirestore,
   signInControlAdmin,
   signOutControlAdmin,
@@ -25,9 +30,15 @@ import {
   sanitizeHttpUrl,
   type ControlLinkSlot,
 } from '../utils/controlLinks';
+import {
+  ANNOUNCEMENT_MESSAGE_MAX_LENGTH,
+  sanitizeAnnouncementMessage,
+  type ChannelAnnouncement,
+} from '../utils/announcements';
 
 interface ControlPanelViewProps {
   links: ControlLinkSlot[];
+  announcements?: ChannelAnnouncement[];
   authToken: string | null;
   firebaseUser: User | null;
   onAuthenticated: (token: string) => void;
@@ -105,16 +116,19 @@ function formatFirebaseErrorMessage(err: unknown): string {
 
 export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
   links,
+  announcements = [],
   authToken,
   firebaseUser,
   onAuthenticated,
   onLogout,
   onLinksUpdated,
 }) => {
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [isGoogleAdminVerified, setIsGoogleAdminVerified] = useState(false);
 
   const [draftLinks, setDraftLinks] = useState<ControlLinkSlot[]>(() =>
     sanitizeControlSlots(links)
@@ -124,14 +138,62 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const [announcementText, setAnnouncementText] = useState('');
+  const [isSendingAnnouncement, setIsSendingAnnouncement] = useState(false);
+  const [announcementSuccess, setAnnouncementSuccess] = useState<string | null>(null);
+  const [announcementError, setAnnouncementError] = useState<string | null>(null);
+  const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | null>(null);
+
   useEffect(() => {
     setDraftLinks(sanitizeControlSlots(links));
   }, [links]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!firebaseUser || !firebaseUser.email || !firebaseUser.emailVerified) {
+      setIsGoogleAdminVerified(false);
+      return;
+    }
+    const verifyCloudAdmin = async () => {
+      try {
+        const res = await fetch('/api/control/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'verify-admin-email',
+            email: firebaseUser.email,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          authorized?: boolean;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (res.ok && data.authorized) {
+          setIsGoogleAdminVerified(true);
+        } else {
+          setIsGoogleAdminVerified(false);
+          setSaveError(
+            data.error || 'هذا الحساب غير مخوّل للدخول إلى قسم التحكم. تم تسجيل الخروج تلقائياً.'
+          );
+          await signOutControlAdmin();
+        }
+      } catch {
+        if (!cancelled) {
+          setIsGoogleAdminVerified(false);
+        }
+      }
+    };
+    void verifyCloudAdmin();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser]);
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!password.trim()) {
-      setLoginError('يرجى إدخال كلمة المرور أولاً.');
+    if (!email.trim() || !password.trim()) {
+      setLoginError('يرجى إدخال البريد الإلكتروني وكلمة المرور معاً.');
       return;
     }
     setIsLoggingIn(true);
@@ -141,17 +203,17 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       const res = await fetch('/api/control/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
       const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
-        setLoginError(data.error || 'كلمة المرور غير صحيحة.');
+        setLoginError(data.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
         return;
       }
       setPassword('');
       onAuthenticated(data.token);
     } catch {
-      setLoginError('تعذر الاتصال بالخادم للتحقق من كلمة المرور.');
+      setLoginError('تعذر الاتصال بالخادم للتحقق من بيانات المشرف.');
     } finally {
       setIsLoggingIn(false);
     }
@@ -245,10 +307,75 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
     }
   };
 
+  const handleSendAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authToken) return;
+    setAnnouncementSuccess(null);
+    setAnnouncementError(null);
+
+    const clean = sanitizeAnnouncementMessage(announcementText);
+    if (!clean) {
+      setAnnouncementError('يرجى كتابة نص الإشعار أولاً قبل الضغط على إرسال.');
+      return;
+    }
+
+    setIsSendingAnnouncement(true);
+    try {
+      let activeUser = firebaseUser;
+      if (!activeUser) {
+        activeUser = await signInControlAdmin();
+      }
+      await publishAnnouncementToFirestore(clean, activeUser);
+      setAnnouncementText('');
+      setAnnouncementSuccess(
+        'تم إرسال الإشعار بنجاح، وسيظهر إشعار جديد في قسم الملزمة لجميع من يمتلك الرابط.'
+      );
+    } catch (err) {
+      setAnnouncementError(formatFirebaseErrorMessage(err));
+    } finally {
+      setIsSendingAnnouncement(false);
+    }
+  };
+
+  const handleDeleteAnnouncement = async (id: string) => {
+    if (!authToken) return;
+    setAnnouncementSuccess(null);
+    setAnnouncementError(null);
+    setDeletingAnnouncementId(id);
+    try {
+      await deleteAnnouncementFromFirestore(id);
+    } catch (err) {
+      setAnnouncementError(formatFirebaseErrorMessage(err));
+    } finally {
+      setDeletingAnnouncementId(null);
+    }
+  };
+
+  const aboutSection = (
+    <section
+      aria-label="من نحن"
+      data-testid="control-about-us"
+      className="glass-panel rounded-2xl p-5 sm:p-6 space-y-3"
+    >
+      <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+        من نحن
+      </h2>
+      <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+        منصة تعليمية ذكية من إعداد وتصميم الأستاذ مصطفى الأعرجي، صُممت خصيصاً لدعم طلاب الصف الثالث المتوسط في مادة الكيمياء وتسهيل مراجعتهم للامتحانات الشهرية والوزارية.
+      </p>
+      <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+        لطلب تصميم تطبيقات تعليمية مشابهة: تواصل معنا عبر الحسابات المدرجة في قسم الملزمة.
+      </p>
+      <p className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-400">
+        حقوق النشر: جميع الحقوق محفوظة © 2027.
+      </p>
+    </section>
+  );
+
   if (!authToken) {
     return (
-      <div className="max-w-md mx-auto py-8 sm:py-12">
-        <div className="glass-card rounded-2xl p-6 sm:p-7 space-y-5">
+      <div className="max-w-md mx-auto py-6 sm:py-10 space-y-5">
+        <div className="glass-panel rounded-2xl p-6 sm:p-7 space-y-5">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
               <Lock className="w-5 h-5" />
@@ -258,12 +385,39 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                 قسم التحكم
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                أدخل كلمة المرور لفتح إعدادات الروابط والأيقونات
+                خاص بالمشرف — أدخل البريد الإلكتروني وكلمة المرور للمتابعة
               </p>
             </div>
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="control-email-input"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300"
+              >
+                البريد الإلكتروني للمشرف
+              </label>
+              <div className="relative">
+                <input
+                  id="control-email-input"
+                  data-testid="control-email-input"
+                  type="email"
+                  dir="ltr"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setLoginError(null);
+                  }}
+                  placeholder="name@example.com"
+                  className="w-full min-h-[46px] px-3.5 pl-11 rounded-xl glass-subtle border text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <label
                 htmlFor="control-password-input"
@@ -278,6 +432,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                   type={showPassword ? 'text' : 'password'}
                   dir="ltr"
                   autoComplete="current-password"
+                  required
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
@@ -317,13 +472,15 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
             </button>
           </form>
         </div>
+
+        {aboutSection}
       </div>
     );
   }
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
-      <div className="glass-card rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
             إعدادات قسم التحكم
@@ -343,32 +500,36 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       </div>
 
       {/* Firebase Cloud Admin Auth Status */}
-      <div className="glass-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-              firebaseUser
+              firebaseUser && isGoogleAdminVerified
                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/30'
                 : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/30'
             }`}
           >
-            {firebaseUser ? <ShieldCheck className="w-5 h-5" /> : <Cloud className="w-5 h-5" />}
+            {firebaseUser && isGoogleAdminVerified ? (
+              <ShieldCheck className="w-5 h-5" />
+            ) : (
+              <Cloud className="w-5 h-5" />
+            )}
           </div>
           <div>
             <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
-              {firebaseUser
+              {firebaseUser && isGoogleAdminVerified
                 ? `متصل بالحفظ السحابي (${firebaseUser.email ?? 'حساب المشرف'})`
-                : 'توثيق حساب المشرف للنشر السحابي'}
+                : 'إكمال المصادقة بحساب المشرف المعتمد'}
             </p>
             <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400">
-              {firebaseUser
-                ? 'أي تعديل تحفظه هنا سينعكس فوراً عند جميع الطلاب.'
-                : 'سجّل الدخول بحساب Google المعتمد حتى يتم السماح بالكتابة في قاعدة البيانات للجميع.'}
+              {firebaseUser && isGoogleAdminVerified
+                ? 'أي تعديل أو إشعار تنشره هنا سينعكس فوراً عند جميع الطلاب.'
+                : 'يلزم توثيق حساب Google المعتمد للمشرف لفتح أدوات التعديل وإرسال الإشعارات.'}
             </p>
           </div>
         </div>
 
-        {firebaseUser ? (
+        {firebaseUser && isGoogleAdminVerified ? (
           <button
             type="button"
             onClick={() => void signOutControlAdmin()}
@@ -390,7 +551,21 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
         )}
       </div>
 
-      <form onSubmit={handleSaveAll} className="space-y-4">
+      {(!firebaseUser || !isGoogleAdminVerified) ? (
+        <div className="space-y-4">
+          {saveError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50/90 dark:bg-red-950/50 border border-red-300 dark:border-red-800 px-4 py-3 text-xs sm:text-sm font-semibold text-red-800 dark:text-red-200"
+            >
+              {saveError}
+            </div>
+          )}
+          {aboutSection}
+        </div>
+      ) : (
+        <>
+          <form onSubmit={handleSaveAll} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {draftLinks.map((slot, idx) => {
             const hasContent = Boolean(slot.url.trim() || slot.iconDataUrl);
@@ -500,6 +675,128 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
           <span>{isSaving ? 'جارٍ الحفظ والنشر...' : 'حفظ ونشر للجميع'}</span>
         </button>
       </form>
+
+      {/* Broadcast Notifications Composer Section */}
+      <section
+        aria-label="إرسال إشعارات قناة الملزمة"
+        className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
+            <Megaphone className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+              إرسال إشعارات للطلاب
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+              اكتب الإشعار واضغط إرسال ليظهر عدّاد الإشعارات بجانب شعار الدردشة في قسم الملزمة لجميع الطلاب
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSendAnnouncement} className="space-y-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="control-announcement-input"
+                className="text-xs font-bold text-slate-700 dark:text-slate-300"
+              >
+                نص الإشعار
+              </label>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {announcementText.length} / {ANNOUNCEMENT_MESSAGE_MAX_LENGTH}
+              </span>
+            </div>
+            <textarea
+              id="control-announcement-input"
+              data-testid="control-announcement-input"
+              rows={4}
+              maxLength={ANNOUNCEMENT_MESSAGE_MAX_LENGTH}
+              value={announcementText}
+              onChange={(e) => {
+                setAnnouncementText(e.target.value);
+                setAnnouncementError(null);
+                setAnnouncementSuccess(null);
+              }}
+              placeholder="اكتب التبليغ أو الإشعار هنا (مثال: تم إضافة ملخص الفصل الرابع أو موعد الامتحان غداً)..."
+              className="w-full p-3.5 rounded-xl glass-subtle border text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 resize-y"
+            />
+          </div>
+
+          {announcementError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50/90 dark:bg-red-950/50 border border-red-300 dark:border-red-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-red-800 dark:text-red-200"
+            >
+              {announcementError}
+            </div>
+          )}
+
+          {announcementSuccess && (
+            <div
+              role="status"
+              className="rounded-xl bg-emerald-50/90 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{announcementSuccess}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSendingAnnouncement}
+            data-testid="control-announcement-send"
+            className="w-full sm:w-auto min-h-[46px] px-7 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-sm font-bold shadow-sm transition-colors flex items-center justify-center gap-2"
+          >
+            <Send className="w-4 h-4" />
+            <span>{isSendingAnnouncement ? 'جارٍ الإرسال...' : 'إرسال الإشعار'}</span>
+          </button>
+        </form>
+
+        {announcements.length > 0 && (
+          <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2.5">
+            <h3 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+              الإشعارات المرسلة ({announcements.length})
+            </h3>
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {[...announcements].reverse().map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl glass-subtle p-3 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-100 whitespace-pre-wrap break-words">
+                      {item.message}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {item.createdAtMs
+                        ? new Intl.DateTimeFormat('ar-IQ', {
+                            dateStyle: 'medium',
+                            timeStyle: 'short',
+                          }).format(new Date(item.createdAtMs))
+                        : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deletingAnnouncementId === item.id}
+                    onClick={() => void handleDeleteAnnouncement(item.id)}
+                    aria-label="حذف الإشعار"
+                    className="min-h-[36px] min-w-[36px] rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-50 flex items-center justify-center shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {aboutSection}
+    </>
+      )}
     </div>
   );
 };

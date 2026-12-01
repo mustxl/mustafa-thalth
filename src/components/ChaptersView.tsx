@@ -17,6 +17,8 @@ import {
 } from '../data/malzama/index';
 import { computeBookFlipDrag, type BookFlipDirection } from '../utils/bookFlipMath';
 import { sanitizeHttpUrl, type ControlLinkSlot } from '../utils/controlLinks';
+import type { ChannelAnnouncement } from '../utils/announcements';
+import { ChannelFeedModal } from './ChannelFeedModal';
 import {
   CheckCircle2,
   ExternalLink,
@@ -31,6 +33,9 @@ interface ChaptersViewProps {
   initialPageNumber?: number;
   malzamaAnswers: Record<string, string>;
   controlLinks?: ControlLinkSlot[];
+  announcements?: ChannelAnnouncement[];
+  unreadAnnouncementsCount?: number;
+  onMarkAnnouncementsSeen?: () => void;
   onPageChanged: (pageNumber: number, chapterId: number) => void;
   onSelectMalzamaAnswer: (questionId: string, option: string) => void;
   onResetMalzamaPageAnswers: (questionIds: string[]) => void;
@@ -59,6 +64,9 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   initialPageNumber = MALZAMA_COVER_PAGE,
   malzamaAnswers,
   controlLinks = [],
+  announcements = [],
+  unreadAnnouncementsCount = 0,
+  onMarkAnnouncementsSeen,
   onPageChanged,
   onSelectMalzamaAnswer,
   onResetMalzamaPageAnswers,
@@ -68,6 +76,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   );
   const [activeTurn, setActiveTurn] = useState<ActiveTurnState | null>(null);
   const [isQuestionsOpen, setIsQuestionsOpen] = useState<boolean>(false);
+  const [isChannelOpen, setIsChannelOpen] = useState<boolean>(false);
   const [hideVerbatimAnswers, setHideVerbatimAnswers] = useState<boolean>(false);
   const [revealedQAIds, setRevealedQAIds] = useState<string[]>([]);
 
@@ -218,7 +227,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         setIsQuestionsOpen(false);
         return;
       }
-      if (isQuestionsOpen || isAnimatingTurnRef.current) return;
+      if (isQuestionsOpen || isChannelOpen || isAnimatingTurnRef.current) return;
 
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -233,11 +242,11 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [currentPageNum, isQuestionsOpen, runProgrammaticFlip]);
+  }, [currentPageNum, isChannelOpen, isQuestionsOpen, runProgrammaticFlip]);
 
   // Real-time interactive 3D finger/pointer page curl
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isQuestionsOpen || isAnimatingTurnRef.current) return;
+    if (isQuestionsOpen || isChannelOpen || isAnimatingTurnRef.current) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
 
     const stageEl = stageRef.current;
@@ -394,10 +403,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       onDragStart={(e) => e.preventDefault()}
       className="malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center select-none px-0.5 sm:px-2 pt-0.5 pb-[4.2rem] md:pb-1"
     >
-      {/* Top Bar: "أختبر معلوماتك" on Left + Up to 4 Configured Control Link Icons Beside It */}
+      {/* Top Bar: "أختبر معلوماتك" on Left + Fixed Chat Channel Icon & Up to 4 Control Links on Right */}
       <div
         dir="ltr"
-        className="pointer-events-none absolute top-2 left-2.5 right-2.5 sm:top-3 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-2"
+        className="pointer-events-none absolute top-2 left-2 right-2 sm:top-3 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-1.5 sm:gap-2"
       >
         <button
           type="button"
@@ -408,7 +417,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               : `أختبر معلوماتك — أسئلة صفحة ${currentPageNum}`
           }
           data-testid="malzama-top-questions-btn"
-          className="pointer-events-auto relative min-h-[40px] sm:min-h-[42px] px-3 sm:px-3.5 py-2 rounded-xl glass-icon-btn text-sky-700 dark:text-sky-300 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-sky-500"
+          className="pointer-events-auto relative min-h-[40px] sm:min-h-[42px] px-2.5 sm:px-3.5 py-2 rounded-xl glass-icon-btn text-sky-700 dark:text-sky-300 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-sky-500"
         >
           <span>أختبر معلوماتك</span>
           {totalQuestionsForBadge > 0 && (
@@ -416,39 +425,65 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           )}
         </button>
 
-        {controlLinks.some((slot) => Boolean(sanitizeHttpUrl(slot.url))) && (
-          <div
-            data-testid="malzama-top-links"
-            className="pointer-events-auto flex items-center gap-1.5 sm:gap-2.5"
+        <div
+          data-testid="malzama-top-links"
+          className="pointer-events-auto flex items-center gap-1 sm:gap-2"
+        >
+          {/* Fixed Channel Chat Icon (Always Visible Even With Zero Quick Links) */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsChannelOpen(true);
+              onMarkAnnouncementsSeen?.();
+            }}
+            data-testid="malzama-chat-btn"
+            aria-label={
+              unreadAnnouncementsCount > 0
+                ? `قناة الإشعارات — ${unreadAnnouncementsCount} إشعار جديد`
+                : 'قناة الإشعارات'
+            }
+            className="h-10 sm:h-11 min-w-[42px] sm:min-w-[48px] px-2 rounded-xl glass-icon-btn flex items-center justify-center gap-1 text-slate-800 dark:text-slate-100 transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
           >
-            {controlLinks.slice(0, 4).map((slot) => {
-              const safeUrl = sanitizeHttpUrl(slot.url);
-              if (!safeUrl) return null;
-              return (
-                <a
-                  key={slot.id}
-                  href={safeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid={`malzama-top-link-${slot.id}`}
-                  aria-label={`رابط ${slot.id}`}
-                  className="w-11 h-10 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500"
-                >
-                  {slot.iconDataUrl ? (
-                    <img
-                      src={slot.iconDataUrl}
-                      alt={`أيقونة الرابط ${slot.id}`}
-                      draggable={false}
-                      className="w-full h-full object-cover rounded-[10px]"
-                    />
-                  ) : (
-                    <ExternalLink className="w-4 h-4 text-sky-700 dark:text-sky-300" />
-                  )}
-                </a>
-              );
-            })}
-          </div>
-        )}
+            <span aria-hidden="true" className="text-base sm:text-lg leading-none">
+              💬
+            </span>
+            {unreadAnnouncementsCount > 0 && (
+              <span
+                data-testid="malzama-chat-unread"
+                className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold tabular-nums flex items-center justify-center leading-none shadow-xs"
+              >
+                {unreadAnnouncementsCount}
+              </span>
+            )}
+          </button>
+
+          {controlLinks.slice(0, 4).map((slot) => {
+            const safeUrl = sanitizeHttpUrl(slot.url);
+            if (!safeUrl) return null;
+            return (
+              <a
+                key={slot.id}
+                href={safeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={`malzama-top-link-${slot.id}`}
+                aria-label={`رابط ${slot.id}`}
+                className="w-10 h-10 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
+              >
+                {slot.iconDataUrl ? (
+                  <img
+                    src={slot.iconDataUrl}
+                    alt={`أيقونة الرابط ${slot.id}`}
+                    draggable={false}
+                    className="w-full h-full object-cover rounded-[10px]"
+                  />
+                ) : (
+                  <ExternalLink className="w-4 h-4 text-sky-700 dark:text-sky-300" />
+                )}
+              </a>
+            );
+          })}
+        </div>
       </div>
 
       {/* Interactive Finger-Tracked 3D Book Stage — Maximized Full-Screen Size */}
@@ -911,6 +946,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           </AnimatePresence>,
           document.body
         )}
+      <ChannelFeedModal
+        isOpen={isChannelOpen}
+        announcements={announcements}
+        onClose={() => {
+          setIsChannelOpen(false);
+          onMarkAnnouncementsSeen?.();
+        }}
+      />
     </section>
   );
 };

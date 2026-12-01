@@ -6,7 +6,11 @@ import { LabsView, type LabTool } from './components/LabsView';
 import { ControlPanelView } from './components/ControlPanelView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import type { User } from 'firebase/auth';
-import { subscribeToAuth, subscribeToControlLinks } from './firebase';
+import {
+  subscribeToAnnouncements,
+  subscribeToAuth,
+  subscribeToControlLinks,
+} from './firebase';
 import {
   loadProgressFromStorage,
   saveProgressToStorage,
@@ -18,12 +22,27 @@ import {
   saveControlLinksCache,
   type ControlLinkSlot,
 } from './utils/controlLinks';
+import {
+  countUnreadAnnouncements,
+  getLatestAnnouncementMs,
+  loadAnnouncementsCache,
+  loadLastSeenAnnouncementMs,
+  saveAnnouncementsCache,
+  saveLastSeenAnnouncementMs,
+  type ChannelAnnouncement,
+} from './utils/announcements';
 
 export default function App() {
   const [progress, setProgress] = useState<StudyProgressState>(() => loadProgressFromStorage());
   const [activeTab, setActiveTab] = useState<AppTab>('chapters');
   const [labTool, setLabTool] = useState<LabTool>('atomic');
   const [controlLinks, setControlLinks] = useState<ControlLinkSlot[]>(() => loadControlLinksCache());
+  const [announcements, setAnnouncements] = useState<ChannelAnnouncement[]>(() =>
+    loadAnnouncementsCache()
+  );
+  const [lastSeenAnnouncementMs, setLastSeenAnnouncementMs] = useState<number>(() =>
+    loadLastSeenAnnouncementMs()
+  );
   const [controlAuthToken, setControlAuthToken] = useState<string | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
 
@@ -32,14 +51,30 @@ export default function App() {
       setControlLinks(cloudLinks);
       saveControlLinksCache(cloudLinks);
     });
+    const unsubAnnouncements = subscribeToAnnouncements((cloudAnnouncements) => {
+      setAnnouncements(cloudAnnouncements);
+      saveAnnouncementsCache(cloudAnnouncements);
+    });
     const unsubAuth = subscribeToAuth((user) => {
       setFirebaseUser(user);
     });
     return () => {
       unsubLinks();
+      unsubAnnouncements();
       unsubAuth();
     };
   }, []);
+
+  const unreadAnnouncementsCount = countUnreadAnnouncements(
+    announcements,
+    lastSeenAnnouncementMs
+  );
+
+  const handleMarkAnnouncementsSeen = () => {
+    const latestMs = Math.max(getLatestAnnouncementMs(announcements), Date.now());
+    setLastSeenAnnouncementMs(latestMs);
+    saveLastSeenAnnouncementMs(latestMs);
+  };
 
   useEffect(() => {
     const root = document.documentElement;
@@ -127,6 +162,9 @@ export default function App() {
                   initialPageNumber={progress.lastMalzamaPage}
                   malzamaAnswers={progress.malzamaAnswers}
                   controlLinks={controlLinks}
+                  announcements={announcements}
+                  unreadAnnouncementsCount={unreadAnnouncementsCount}
+                  onMarkAnnouncementsSeen={handleMarkAnnouncementsSeen}
                   onPageChanged={handleMalzamaPageChanged}
                   onSelectMalzamaAnswer={handleSelectMalzamaAnswer}
                   onResetMalzamaPageAnswers={handleResetMalzamaPageAnswers}
@@ -140,6 +178,7 @@ export default function App() {
               {activeTab === 'control' && (
                 <ControlPanelView
                   links={controlLinks}
+                  announcements={announcements}
                   authToken={controlAuthToken}
                   firebaseUser={firebaseUser}
                   onAuthenticated={setControlAuthToken}

@@ -40,6 +40,50 @@
         "updatedAt"
       ]
     },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "A read-only broadcast notification published from the Control Panel to the public student channel",
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Notification text content displayed in the student channel"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public display title of the channel publisher"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "public"
+          ],
+          "pattern": "^public$",
+          "description": "Broadcast visibility scope for public channel feed"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Authenticated admin user UID who published the notification"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the notification was sent"
+        }
+      },
+      "required": [
+        "message",
+        "authorName",
+        "visibility",
+        "createdBy",
+        "createdAt"
+      ]
+    },
     "AdminUser": {
       "title": "AdminUser",
       "description": "Authorized administrator role document",
@@ -68,6 +112,12 @@
         "$ref": "#/entities/ControlLinkSlot"
       },
       "description": "Publicly readable top-bar link slots (documents 1..4) shown above the Malzama viewer; writable only by verified admins."
+    },
+    "/announcements/{announcementId}": {
+      "schema": {
+        "$ref": "#/entities/Announcement"
+      },
+      "description": "Public read-only broadcast notifications shown in the Malzama chat channel; created, edited, and deleted only by verified admins."
     },
     "/admins/{userId}": {
       "schema": {

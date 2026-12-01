@@ -8,11 +8,17 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  collection,
+  deleteDoc,
   doc,
   getDocFromServer,
   getFirestore,
   onSnapshot,
+  query,
   serverTimestamp,
+  setDoc,
+  Timestamp,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -22,6 +28,13 @@ import {
   sanitizeControlSlots,
   type ControlLinkSlot,
 } from './utils/controlLinks';
+import {
+  ANNOUNCEMENT_AUTHOR_DEFAULT,
+  sanitizeAnnouncementAuthor,
+  sanitizeAnnouncementList,
+  sanitizeAnnouncementMessage,
+  type ChannelAnnouncement,
+} from './utils/announcements';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -167,6 +180,92 @@ export async function saveControlLinksToFirestore(
     return normalized;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToAnnouncements(
+  onAnnouncements: (items: ChannelAnnouncement[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'announcements';
+  const q = query(collection(db, path), where('visibility', '==', 'public'));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: ChannelAnnouncement[] = [];
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as Record<string, unknown>;
+        const rawCreatedAt = data.createdAt;
+        let createdAtMs = Date.now();
+        if (rawCreatedAt instanceof Timestamp) {
+          createdAtMs = rawCreatedAt.toMillis();
+        } else if (
+          rawCreatedAt &&
+          typeof rawCreatedAt === 'object' &&
+          typeof (rawCreatedAt as { toMillis?: unknown }).toMillis === 'function'
+        ) {
+          createdAtMs = Number((rawCreatedAt as { toMillis: () => number }).toMillis()) || Date.now();
+        }
+
+        items.push({
+          id: docSnap.id,
+          message: typeof data.message === 'string' ? data.message : '',
+          authorName:
+            typeof data.authorName === 'string' ? data.authorName : ANNOUNCEMENT_AUTHOR_DEFAULT,
+          createdAtMs,
+        });
+      }
+      onAnnouncements(sanitizeAnnouncementList(items));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    }
+  );
+}
+
+export async function publishAnnouncementToFirestore(
+  rawMessage: string,
+  user: User,
+  rawAuthorName = ANNOUNCEMENT_AUTHOR_DEFAULT
+): Promise<string> {
+  const message = sanitizeAnnouncementMessage(rawMessage);
+  if (!message) {
+    throw new Error('يرجى كتابة نص الإشعار قبل الإرسال.');
+  }
+  const authorName = sanitizeAnnouncementAuthor(rawAuthorName);
+  const ref = doc(collection(db, 'announcements'));
+  const path = `announcements/${ref.id}`;
+
+  try {
+    await setDoc(ref, {
+      message,
+      authorName,
+      visibility: 'public',
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteAnnouncementFromFirestore(announcementId: string): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(announcementId)) {
+    throw new Error('معرّف الإشعار غير صالح.');
+  }
+  const path = `announcements/${announcementId}`;
+  try {
+    await deleteDoc(doc(db, 'announcements', announcementId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
