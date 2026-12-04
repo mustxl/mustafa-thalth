@@ -26,18 +26,18 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
 }) => {
   return (
     <>
-      <header className="sticky top-0 z-30 border-b glass-nav">
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-8 min-h-[3.5rem] md:min-h-[4.25rem] py-1.5 flex items-center justify-between gap-3 md:gap-6">
+      <header className="sticky top-0 z-30 border-b glass-nav pt-safe">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-8 min-h-[3.5rem] md:min-h-[4.25rem] py-1.5 flex items-center justify-between gap-2 sm:gap-3 md:gap-6">
           {/* Zone 1: Brand Title + Copyright Notice Underneath */}
           <div className="min-w-0 flex-1 md:flex-initial md:max-w-md lg:max-w-lg flex flex-col items-start gap-0.5">
             <button
               type="button"
               onClick={() => onSelectTab('chapters')}
-              className="font-display text-sm sm:text-base md:text-lg font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 rounded-lg px-1 -mx-1 active:scale-[0.98] transition-transform text-right"
+              className="min-h-[32px] font-display text-sm sm:text-base md:text-lg font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-600 rounded-lg px-1 -mx-1 active:scale-[0.98] transition-transform text-start"
             >
               ملزمة الكيمياء الثالث
             </button>
-            <p className="text-[9.5px] sm:text-[10.5px] leading-snug text-slate-600 dark:text-slate-300 font-medium text-right">
+            <p className="text-[9.5px] sm:text-[10.5px] leading-snug text-slate-600 dark:text-slate-300 font-medium text-start">
               جميع الحقوق محفوظة للاستاذ مصطفى الأعرجي واي شخص يسرق تفاصيل الملزمة او يصورها ويطبعها بغير اذن فهو غير مبري الذمة وخصمه الله يوم القيامة
             </p>
           </div>

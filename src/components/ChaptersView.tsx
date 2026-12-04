@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'motion/react';
+import { AnimatePresence, motion, animate, useMotionValue } from 'motion/react';
 import { CHAPTERS_DATA } from '../data/chapters';
 import {
   MALZAMA_COVER_PAGE,
@@ -15,16 +15,24 @@ import {
   extractMalzamaPageQAs,
   replaceRomanGroupsWithArabic,
 } from '../data/malzama/index';
-import { computeBookFlipDrag, type BookFlipDirection } from '../utils/bookFlipMath';
+import {
+  computeBookFlipDrag,
+  computeCylindricalPageCurl,
+  type BookFlipDirection,
+} from '../utils/bookFlipMath';
 import { sanitizeHttpUrl, type ControlLinkSlot } from '../utils/controlLinks';
 import type { ChannelAnnouncement } from '../utils/announcements';
+import { triggerLightHaptic } from '../utils/haptics';
 import { ChannelFeedModal } from './ChannelFeedModal';
 import {
+  AlertCircle,
   CheckCircle2,
   ExternalLink,
   Eye,
   EyeOff,
+  RefreshCw,
   RotateCcw,
+  WifiOff,
   X,
   XCircle,
 } from 'lucide-react';
@@ -34,6 +42,10 @@ interface ChaptersViewProps {
   malzamaAnswers: Record<string, string>;
   controlLinks?: ControlLinkSlot[];
   announcements?: ChannelAnnouncement[];
+  announcementsLoading?: boolean;
+  announcementsError?: string | null;
+  isOffline?: boolean;
+  onRetryAnnouncements?: () => void;
   unreadAnnouncementsCount?: number;
   onMarkAnnouncementsSeen?: () => void;
   onPageChanged: (pageNumber: number, chapterId: number) => void;
@@ -60,11 +72,17 @@ interface DragSession {
   lastDx: number;
 }
 
+const CYLINDER_STRIPS_COUNT = 12;
+
 export const ChaptersView: React.FC<ChaptersViewProps> = ({
   initialPageNumber = MALZAMA_COVER_PAGE,
   malzamaAnswers,
   controlLinks = [],
   announcements = [],
+  announcementsLoading = false,
+  announcementsError = null,
+  isOffline = false,
+  onRetryAnnouncements,
   unreadAnnouncementsCount = 0,
   onMarkAnnouncementsSeen,
   onPageChanged,
@@ -79,25 +97,76 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const [isChannelOpen, setIsChannelOpen] = useState<boolean>(false);
   const [hideVerbatimAnswers, setHideVerbatimAnswers] = useState<boolean>(false);
   const [revealedQAIds, setRevealedQAIds] = useState<string[]>([]);
+  const [loadedPages, setLoadedPages] = useState<Record<number, boolean>>({});
+  const [failedPages, setFailedPages] = useState<Record<number, boolean>>({});
+  const [imageRetryMap, setImageRetryMap] = useState<Record<number, number>>({});
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const pageImgRefs = useRef<Record<number, HTMLImageElement | null>>({});
+  const stripRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const frontSheenRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const frontShadeRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const backSheenRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const backShadeRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const underShadowRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
   const animControlsRef = useRef<{ stop: () => void } | null>(null);
   const isAnimatingTurnRef = useRef<boolean>(false);
   const turnSeqRef = useRef<number>(0);
   const pendingTargetRef = useRef<number | null>(null);
 
-  // GPU MotionValues: resistAngle belongs strictly to base boundary wobble; flipAngle + turnDirMotion drive the 3D turning sheet
+  // GPU MotionValues: resistAngle drives boundary wobble; flipAngle + turnDirMotion drive the 12-strip 3D cylindrical curl
   const resistAngle = useMotionValue<number>(0);
   const flipAngle = useMotionValue<number>(0);
   const turnDirMotion = useMotionValue<number>(1);
-  const visualRotateY = useTransform<number, number>(
-    [flipAngle, turnDirMotion],
-    ([angle, dir]) => (dir === -1 ? (angle / 180) * 108 : angle)
-  );
-  const shadowOpacity = useTransform(visualRotateY, [0, 14, 90, 168, 180], [0, 0.32, 0.22, 0.04, 0]);
-  const frontSheenOpacity = useTransform(visualRotateY, [0, 45, 90], [0, 0.18, 0.3]);
-  const spineLiftShadow = useTransform(visualRotateY, [0, 60, 108, 180], [0, 0.36, 0.12, 0.04]);
+
+  const applyCylindricalCurlToDom = useCallback((angleDeg: number, dir: number) => {
+    const rawT = Math.max(0, Math.min(1, angleDeg / 180));
+    // Backward return starts partially curled from right edge (0.68) so it stays framed on mobile
+    const effectiveT = dir === -1 ? rawT * 0.68 : rawT;
+    const frame = computeCylindricalPageCurl(effectiveT, CYLINDER_STRIPS_COUNT);
+
+    for (let i = 0; i < frame.strips.length; i++) {
+      const pose = frame.strips[i];
+      const stripEl = stripRefs.current[i];
+      if (stripEl) {
+        stripEl.style.transform = `rotateY(${pose.deltaAngleDeg.toFixed(3)}deg)`;
+      }
+      const frontSheenEl = frontSheenRefs.current[i];
+      if (frontSheenEl) {
+        frontSheenEl.style.opacity = pose.frontSheen.toFixed(3);
+      }
+      const frontShadeEl = frontShadeRefs.current[i];
+      if (frontShadeEl) {
+        frontShadeEl.style.opacity = pose.frontShade.toFixed(3);
+      }
+      const backSheenEl = backSheenRefs.current[i];
+      if (backSheenEl) {
+        backSheenEl.style.opacity = pose.backSheen.toFixed(3);
+      }
+      const backShadeEl = backShadeRefs.current[i];
+      if (backShadeEl) {
+        backShadeEl.style.opacity = pose.backShade.toFixed(3);
+      }
+    }
+
+    const shadowEl = underShadowRef.current;
+    if (shadowEl) {
+      shadowEl.style.opacity = frame.underShadowOpacity.toFixed(3);
+      shadowEl.style.transform = `translateX(${frame.underShadowOffsetPct.toFixed(2)}%)`;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activeTurn) return;
+    applyCylindricalCurlToDom(flipAngle.get(), turnDirMotion.get());
+    const unsubAngle = flipAngle.on('change', (latestAngle) => {
+      applyCylindricalCurlToDom(latestAngle, turnDirMotion.get());
+    });
+    return () => {
+      unsubAngle();
+    };
+  }, [activeTurn, applyCylindricalCurlToDom, flipAngle, turnDirMotion]);
 
   useEffect(() => {
     setCurrentPageNum(clampMalzamaViewerPage(initialPageNumber));
@@ -133,6 +202,35 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const totalQuestionsForBadge =
     pageVerbatimQAs.length + (activePage ? activePage.questions.length : 0);
 
+  const markPageLoaded = useCallback((pg: number) => {
+    setLoadedPages((prev) => (prev[pg] ? prev : { ...prev, [pg]: true }));
+    setFailedPages((prev) => {
+      if (!prev[pg]) return prev;
+      const next = { ...prev };
+      delete next[pg];
+      return next;
+    });
+  }, []);
+
+  const markPageFailed = useCallback((pg: number) => {
+    setFailedPages((prev) => (prev[pg] ? prev : { ...prev, [pg]: true }));
+  }, []);
+
+  const handleRetryPageImage = useCallback((pg: number) => {
+    triggerLightHaptic();
+    setFailedPages((prev) => {
+      const next = { ...prev };
+      delete next[pg];
+      return next;
+    });
+    setLoadedPages((prev) => {
+      const next = { ...prev };
+      delete next[pg];
+      return next;
+    });
+    setImageRetryMap((prev) => ({ ...prev, [pg]: (prev[pg] ?? 0) + 1 }));
+  }, []);
+
   // Preload & pre-decode adjacent pages for zero-flash 3D peeling
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -152,6 +250,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     (nextPage: number) => {
       const safe = clampMalzamaViewerPage(nextPage);
       const chId = safe === MALZAMA_COVER_PAGE ? 1 : getChapterIdForMalzamaPage(safe);
+      triggerLightHaptic();
       setCurrentPageNum(safe);
       setRevealedQAIds([]);
       onPageChanged(safe, chId);
@@ -192,9 +291,13 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       flipAngle.set(direction === 1 ? 0 : 180);
       setActiveTurn({ turnId: mySeq, frontPage, underPage, targetPage: safe, direction });
 
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
       animControlsRef.current = animate(flipAngle, direction === 1 ? 180 : 0, {
-        duration: 0.38,
-        ease: [0.22, 1, 0.36, 1],
+        duration: prefersReducedMotion ? 0.01 : 0.56,
+        ease: [0.25, 0.88, 0.35, 1],
         onComplete: () => {
           if (turnSeqRef.current !== mySeq) return;
           pendingTargetRef.current = null;
@@ -359,8 +462,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
     pendingTargetRef.current = commit ? targetPage : null;
     isAnimatingTurnRef.current = true;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
     animControlsRef.current = animate(flipAngle, destinationAngle, {
-      duration: commit ? 0.28 : 0.2,
+      duration: prefersReducedMotion ? 0.01 : commit ? 0.38 : 0.24,
       ease: [0.22, 1, 0.36, 1],
       onComplete: () => {
         if (turnSeqRef.current !== mySeq) return;
@@ -395,6 +502,141 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     return Array.from(new Set(candidates)).sort((a, b) => a - b);
   }, [activeTurn, currentPageNum]);
 
+  // Ensure cached/pre-decoded images that finished before React attached onLoad never stick on skeleton
+  useEffect(() => {
+    for (const pg of cachedBasePages) {
+      const imgEl = pageImgRefs.current[pg];
+      if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+        markPageLoaded(pg);
+      }
+    }
+  }, [cachedBasePages, imageRetryMap, markPageLoaded]);
+
+  const isUnderlyingLoaded = Boolean(loadedPages[underlyingPage]);
+  const isUnderlyingFailed = Boolean(failedPages[underlyingPage]);
+  const activeTurnFrontRetryCount = activeTurn ? (imageRetryMap[activeTurn.frontPage] ?? 0) : 0;
+  const activeTurnFrontImgSrc = activeTurn
+    ? activeTurnFrontRetryCount > 0
+      ? `${getMalzamaPageImage(activeTurn.frontPage)}?retry=${activeTurnFrontRetryCount}`
+      : getMalzamaPageImage(activeTurn.frontPage)
+    : '';
+
+  const renderCylindricalStripChain = (stripIndex: number): React.ReactNode => {
+    if (stripIndex >= CYLINDER_STRIPS_COUNT) return null;
+    const isFirst = stripIndex === 0;
+    const isLast = stripIndex === CYLINDER_STRIPS_COUNT - 1;
+    const cornerClass = isFirst
+      ? 'rounded-r-xl sm:rounded-r-2xl'
+      : isLast
+        ? 'rounded-l-xl sm:rounded-l-2xl'
+        : '';
+
+    return (
+      <div
+        key={stripIndex}
+        ref={(el) => {
+          stripRefs.current[stripIndex] = el;
+        }}
+        style={{
+          width: isFirst ? `${100 / CYLINDER_STRIPS_COUNT}%` : '100%',
+          right: isFirst ? 0 : '100%',
+          transformOrigin: 'right center',
+          transformStyle: 'preserve-3d',
+          willChange: 'transform',
+        }}
+        className="absolute top-0 bottom-0"
+      >
+        {/* Front Face Slice */}
+        <div
+          style={{
+            backfaceVisibility: 'hidden',
+            WebkitBackfaceVisibility: 'hidden',
+            transform: 'translateZ(0.5px) scaleX(1.018)',
+          }}
+          className={`absolute inset-0 overflow-hidden bg-white ${cornerClass}`}
+        >
+          <img
+            src={activeTurnFrontImgSrc}
+            alt=""
+            aria-hidden="true"
+            loading="eager"
+            decoding="sync"
+            draggable={false}
+            style={{
+              width: `${CYLINDER_STRIPS_COUNT * 100}%`,
+              right: `-${stripIndex * 100}%`,
+              maxWidth: 'none',
+            }}
+            className="pointer-events-none absolute top-0 bottom-0 h-full object-contain block contrast-[1.02]"
+          />
+          <div
+            ref={(el) => {
+              frontSheenRefs.current[stripIndex] = el;
+            }}
+            aria-hidden="true"
+            style={{ opacity: 0 }}
+            className="pointer-events-none absolute inset-0 bg-gradient-to-l from-white/0 via-white/95 to-white/10"
+          />
+          <div
+            ref={(el) => {
+              frontShadeRefs.current[stripIndex] = el;
+            }}
+            aria-hidden="true"
+            style={{ opacity: 0 }}
+            className="pointer-events-none absolute inset-0 bg-slate-950"
+          />
+        </div>
+
+        {/* Reverse Back-Face Slice (Visible Along the Rolled 3D Cylinder Wall) */}
+        <div
+          style={{
+            backfaceVisibility: 'hidden',
+            WebkitBackfaceVisibility: 'hidden',
+            transform: 'rotateY(180deg) translateZ(0.5px) scaleX(1.018)',
+          }}
+          className={`absolute inset-0 overflow-hidden bg-[#f8fafc] ${cornerClass}`}
+        >
+          <img
+            src={activeTurnFrontImgSrc}
+            alt=""
+            aria-hidden="true"
+            loading="eager"
+            decoding="sync"
+            draggable={false}
+            style={{
+              width: `${CYLINDER_STRIPS_COUNT * 100}%`,
+              right: `-${stripIndex * 100}%`,
+              maxWidth: 'none',
+            }}
+            className="pointer-events-none absolute top-0 bottom-0 h-full object-contain block opacity-[0.14]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-l from-slate-900/12 via-white/35 to-slate-900/12"
+          />
+          <div
+            ref={(el) => {
+              backSheenRefs.current[stripIndex] = el;
+            }}
+            aria-hidden="true"
+            style={{ opacity: 0 }}
+            className="pointer-events-none absolute inset-0 bg-gradient-to-l from-white/5 via-white/95 to-white/5"
+          />
+          <div
+            ref={(el) => {
+              backShadeRefs.current[stripIndex] = el;
+            }}
+            aria-hidden="true"
+            style={{ opacity: 0 }}
+            className="pointer-events-none absolute inset-0 bg-slate-950"
+          />
+        </div>
+
+        {renderCylindricalStripChain(stripIndex + 1)}
+      </div>
+    );
+  };
+
   return (
     <section
       aria-label="عارض الملزمة بملء الشاشة"
@@ -410,14 +652,17 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       >
         <button
           type="button"
-          onClick={() => setIsQuestionsOpen(true)}
+          onClick={() => {
+            triggerLightHaptic();
+            setIsQuestionsOpen(true);
+          }}
           aria-label={
             isCoverPage
               ? 'أختبر معلوماتك — فهرس الفصول'
               : `أختبر معلوماتك — أسئلة صفحة ${currentPageNum}`
           }
           data-testid="malzama-top-questions-btn"
-          className="pointer-events-auto relative min-h-[40px] sm:min-h-[42px] px-2.5 sm:px-3.5 py-2 rounded-xl glass-icon-btn text-sky-700 dark:text-sky-300 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-sky-500"
+          className="pointer-events-auto relative min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl glass-icon-btn text-sky-700 dark:text-sky-300 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-sky-500"
         >
           <span>أختبر معلوماتك</span>
           {totalQuestionsForBadge > 0 && (
@@ -433,6 +678,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           <button
             type="button"
             onClick={() => {
+              triggerLightHaptic();
               setIsChannelOpen(true);
               onMarkAnnouncementsSeen?.();
             }}
@@ -442,7 +688,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                 ? `قناة الإشعارات — ${unreadAnnouncementsCount} إشعار جديد`
                 : 'قناة الإشعارات'
             }
-            className="h-10 sm:h-11 min-w-[42px] sm:min-w-[48px] px-2 rounded-xl glass-icon-btn flex items-center justify-center gap-1 text-slate-800 dark:text-slate-100 transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
+            className="min-h-[44px] h-11 min-w-[44px] sm:min-w-[48px] px-2 rounded-xl glass-icon-btn flex items-center justify-center gap-1 text-slate-800 dark:text-slate-100 transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
           >
             <span aria-hidden="true" className="text-base sm:text-lg leading-none">
               💬
@@ -468,7 +714,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                 rel="noopener noreferrer"
                 data-testid={`malzama-top-link-${slot.id}`}
                 aria-label={`رابط ${slot.id}`}
-                className="w-10 h-10 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
+                className="w-11 h-11 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
               >
                 {slot.iconDataUrl ? (
                   <img
@@ -494,7 +740,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         onPointerMove={handleStagePointerMove}
         onPointerUp={(e) => finishPointerDrag(e, false)}
         onPointerCancel={(e) => finishPointerDrag(e, true)}
-        style={{ perspective: '2200px', touchAction: 'none' }}
+        style={{ perspective: '1650px', touchAction: 'none' }}
         className="relative w-full h-full min-h-0 flex items-center justify-center cursor-grab active:cursor-grabbing"
       >
         <div
@@ -514,33 +760,89 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               }}
               className="relative h-full w-full flex items-center justify-center"
             >
-              <div className="relative max-h-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-white/80 dark:border-white/15 bg-white shadow-[0_18px_48px_rgba(15,23,42,0.16)] dark:shadow-[0_22px_54px_rgba(0,0,0,0.6)] flex items-center justify-center">
+              <div
+                className={`relative max-h-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-white/80 dark:border-white/15 bg-white shadow-[0_18px_48px_rgba(15,23,42,0.16)] dark:shadow-[0_22px_54px_rgba(0,0,0,0.6)] flex items-center justify-center ${
+                  !isUnderlyingLoaded ? 'min-w-[min(86vw,430px)] min-h-[min(64dvh,580px)]' : ''
+                }`}
+              >
                 {/* Realistic book spine crease on the right edge (RTL binding) */}
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-slate-900/14 via-slate-900/4 to-transparent z-10"
                 />
-                {/* Dynamic shadow cast by the lifting sheet onto the page underneath */}
+                {/* Moving shadow cast by the rolling paper cylinder onto the page underneath */}
                 {activeTurn && (
-                  <motion.div
+                  <div
+                    ref={underShadowRef}
                     aria-hidden="true"
-                    style={{ opacity: shadowOpacity }}
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-l from-slate-950/60 via-slate-900/20 to-transparent z-10"
+                    style={{ opacity: 0 }}
+                    className="pointer-events-none absolute inset-y-0 -inset-x-1/2 z-10 bg-gradient-to-r from-transparent via-slate-950/60 to-transparent blur-sm"
                   />
+                )}
+                {!isUnderlyingLoaded && !isUnderlyingFailed && (
+                  <div
+                    data-testid="malzama-page-loading"
+                    aria-label={`جارٍ تحميل صفحة ${underlyingPage}`}
+                    className="absolute inset-0 z-[3] skeleton-shimmer flex flex-col items-center justify-center gap-3 p-6 text-center"
+                  >
+                    <div className="w-28 h-3 rounded-full bg-slate-300/60 dark:bg-slate-600/50" />
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                      جارٍ تحميل صفحة {underlyingPage}...
+                    </span>
+                  </div>
+                )}
+                {isUnderlyingFailed && (
+                  <div
+                    role="alert"
+                    data-testid="malzama-page-error"
+                    className="relative z-[4] flex flex-col items-center justify-center gap-3 p-6 text-center max-w-xs"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                      {isOffline ? <WifiOff className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}
+                    </div>
+                    <p className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {isOffline
+                        ? 'تعذر فتح هذه الصفحة دون اتصال بالإنترنت'
+                        : `تعذر تحميل صفحة ${underlyingPage}`}
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {isOffline
+                        ? 'تأكد من اتصال الإنترنت لفتح الصفحات غير المحفوظة مسبقاً.'
+                        : 'تحقق من اتصالك بالشبكة ثم اضغط إعادة المحاولة.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleRetryPageImage(underlyingPage)}
+                      data-testid="malzama-page-retry-btn"
+                      className="min-h-[44px] px-5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>إعادة المحاولة</span>
+                    </button>
+                  </div>
                 )}
                 {cachedBasePages.map((pg) => {
                   const isVisible = pg === underlyingPage;
+                  const isFailed = Boolean(failedPages[pg]);
+                  const retryCount = imageRetryMap[pg] ?? 0;
+                  const imgSrc =
+                    retryCount > 0 ? `${getMalzamaPageImage(pg)}?retry=${retryCount}` : getMalzamaPageImage(pg);
                   return (
                     <img
-                      key={pg}
-                      src={getMalzamaPageImage(pg)}
+                      key={`${pg}-${retryCount}`}
+                      ref={(el) => {
+                        pageImgRefs.current[pg] = el;
+                      }}
+                      src={imgSrc}
                       alt={isVisible ? pageAlt : ''}
-                      aria-hidden={isVisible ? undefined : true}
+                      aria-hidden={isVisible && !isFailed ? undefined : true}
                       loading="eager"
                       decoding="sync"
                       draggable={false}
+                      onLoad={() => markPageLoaded(pg)}
+                      onError={() => markPageFailed(pg)}
                       className={
-                        isVisible
+                        isVisible && !isFailed
                           ? 'pointer-events-none relative z-[2] max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block contrast-[1.02]'
                           : 'pointer-events-none absolute inset-0 z-0 max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] w-full h-full object-contain opacity-0'
                       }
@@ -551,7 +853,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             </motion.div>
           </div>
 
-          {/* Double-Sided 3D Turning Page Sheet (Follows Finger Angle Smoothly in Both Directions) */}
+          {/* 12-Strip 3D Cylindrical Edge-Roll Turning Page Sheet with Specular Sheen */}
           {activeTurn && (
             <div
               key={activeTurn.turnId}
@@ -559,76 +861,34 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               className="pointer-events-none absolute inset-0 flex items-center justify-center z-20"
               style={{ transformStyle: 'preserve-3d' }}
             >
-              <motion.div
-                style={{
-                  rotateY: visualRotateY,
-                  transformOrigin: 'right center',
-                  transformStyle: 'preserve-3d',
-                  willChange: 'transform',
-                }}
+              <div
+                style={{ transformStyle: 'preserve-3d' }}
                 className="relative max-h-full max-w-full flex items-center justify-center"
               >
-                {/* Front Face (0°..90°) */}
+                {/* Invisible layout spacer matches exact rendered page dimensions pixel-for-pixel */}
+                <img
+                  src={activeTurnFrontImgSrc}
+                  alt=""
+                  aria-hidden="true"
+                  loading="eager"
+                  decoding="sync"
+                  draggable={false}
+                  className="invisible pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block"
+                />
                 <div
-                  style={{
-                    backfaceVisibility: 'hidden',
-                    WebkitBackfaceVisibility: 'hidden',
-                    transform: 'translateZ(1px)',
-                  }}
-                  className="relative max-h-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-white/85 bg-white shadow-[-16px_18px_46px_rgba(15,23,42,0.28)] flex items-center justify-center"
+                  style={{ transformStyle: 'preserve-3d' }}
+                  className="absolute inset-0"
                 >
-                  <motion.div
-                    aria-hidden="true"
-                    style={{ opacity: frontSheenOpacity }}
-                    className="absolute inset-0 bg-gradient-to-r from-slate-900/35 via-white/25 to-slate-900/15 z-10"
-                  />
-                  <motion.div
-                    aria-hidden="true"
-                    style={{ opacity: spineLiftShadow }}
-                    className="absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-slate-950/40 to-transparent z-10"
-                  />
-                  <img
-                    src={getMalzamaPageImage(activeTurn.frontPage)}
-                    alt=""
-                    aria-hidden="true"
-                    loading="eager"
-                    decoding="sync"
-                    draggable={false}
-                    className="pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block"
-                  />
+                  {renderCylindricalStripChain(0)}
                 </div>
-
-                {/* Reverse Paper Back-Face (90°..180°) */}
-                <div
-                  style={{
-                    backfaceVisibility: 'hidden',
-                    WebkitBackfaceVisibility: 'hidden',
-                    transform: 'rotateY(180deg) translateZ(1px)',
-                  }}
-                  className="absolute inset-0 rounded-xl sm:rounded-2xl overflow-hidden border border-slate-200/90 bg-[#f8fafc] shadow-[16px_18px_46px_rgba(15,23,42,0.24)] flex items-center justify-center"
-                >
-                  <img
-                    src={getMalzamaPageImage(activeTurn.frontPage)}
-                    alt=""
-                    aria-hidden="true"
-                    loading="eager"
-                    decoding="sync"
-                    draggable={false}
-                    className="pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block opacity-[0.14] -scale-x-100"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-l from-slate-900/16 via-transparent to-white/60"
-                  />
-                </div>
-              </motion.div>
+              </div>
             </div>
           )}
         </div>
       </div>
 
       {/* Compact Translucent Page Counter Overlay (Bottom Edge, Zero Clutter) */}
-      <div className="absolute bottom-[4.45rem] md:bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-3 py-1 rounded-xl glass-nav border">
+      <div className="absolute bottom-[4.45rem] md:bottom-2.5 left-1/2 -translate-x-1/2 z-20 min-h-[44px] flex items-center gap-1.5 px-3 py-1 rounded-xl glass-nav border">
         <label htmlFor="malzama-quick-page" className="sr-only">
           الانتقال السريع إلى صفحة
         </label>
@@ -637,7 +897,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           aria-label="الانتقال السريع إلى صفحة"
           value={currentPageNum}
           onChange={(e) => runProgrammaticFlip(Number(e.target.value))}
-          className="bg-transparent text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
+          className="min-h-[40px] bg-transparent text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
         >
           <option value={1} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
             ص 1 · الغلاف
@@ -715,7 +975,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                       type="button"
                       onClick={() => setIsQuestionsOpen(false)}
                       aria-label="إغلاق نافذة الأسئلة"
-                      className="min-h-[40px] min-w-[40px] rounded-xl glass-icon-btn text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
+                      className="min-h-[44px] min-w-[44px] rounded-xl glass-icon-btn text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
                     >
                       <X className="w-5 h-5" />
                     </button>
@@ -769,7 +1029,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                   setRevealedQAIds([]);
                                 }}
                                 aria-pressed={hideVerbatimAnswers}
-                                className="min-h-[40px] px-3 py-1.5 rounded-xl glass-icon-btn text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5"
+                                className="min-h-[44px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5"
                               >
                                 {hideVerbatimAnswers ? (
                                   <>
@@ -819,7 +1079,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                             prev.includes(qa.id) ? prev : [...prev, qa.id]
                                           )
                                         }
-                                        className="min-h-[38px] px-3 py-1.5 rounded-lg glass-icon-btn text-xs font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5"
+                                        className="min-h-[44px] px-3.5 py-2 rounded-lg glass-icon-btn text-xs font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5"
                                       >
                                         <Eye className="w-3.5 h-3.5" />
                                         <span>إظهار الجواب</span>
@@ -888,9 +1148,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                           <button
                                             key={opt}
                                             type="button"
-                                            onClick={() => onSelectMalzamaAnswer(q.id, opt)}
+                                            onClick={() => {
+                                              triggerLightHaptic();
+                                              onSelectMalzamaAnswer(q.id, opt);
+                                            }}
                                             aria-pressed={selectedThis}
-                                            className={`min-h-[42px] px-3 py-2 rounded-xl border text-right text-xs sm:text-sm flex items-center justify-between gap-2 transition-colors ${btnClass}`}
+                                            className={`min-h-[44px] px-3 py-2 rounded-xl border text-right text-xs sm:text-sm flex items-center justify-between gap-2 transition-colors ${btnClass}`}
                                           >
                                             <span>{opt}</span>
                                             {isAnswered && isOptCorrect && (
@@ -929,7 +1192,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                 onClick={() =>
                                   onResetMalzamaPageAnswers(activePage.questions.map((q) => q.id))
                                 }
-                                className="min-h-[40px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                                className="min-h-[44px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
                                 <span>إعادة اختبار صفحة {currentPageNum}</span>
@@ -949,6 +1212,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       <ChannelFeedModal
         isOpen={isChannelOpen}
         announcements={announcements}
+        isLoading={announcementsLoading}
+        errorMessage={announcementsError}
+        isOffline={isOffline}
+        onRetry={onRetryAnnouncements}
         onClose={() => {
           setIsChannelOpen(false);
           onMarkAnnouncementsSeen?.();

@@ -107,28 +107,28 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
           <button
             type="button"
             onClick={() => loadPreset('ex4_1')}
-            className="px-2.5 py-1.5 min-h-[36px] rounded-md text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
+            className="px-3 py-2 min-h-[44px] rounded-lg text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
           >
             مثال (4-1)
           </button>
           <button
             type="button"
             onClick={() => loadPreset('ex4_4')}
-            className="px-2.5 py-1.5 min-h-[36px] rounded-md text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
+            className="px-3 py-2 min-h-[44px] rounded-lg text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
           >
             مثال (4-4)
           </button>
           <button
             type="button"
             onClick={() => loadPreset('ex4_5')}
-            className="px-2.5 py-1.5 min-h-[36px] rounded-md text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
+            className="px-3 py-2 min-h-[44px] rounded-lg text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
           >
             مثال (4-5)
           </button>
           <button
             type="button"
             onClick={() => loadPreset('q4_10')}
-            className="px-2.5 py-1.5 min-h-[36px] rounded-md text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
+            className="px-3 py-2 min-h-[44px] rounded-lg text-xs glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80 whitespace-nowrap transition-colors"
           >
             سؤال الحبانية (4.10)
           </button>
@@ -145,7 +145,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
               type="button"
               onClick={() => setMode(item.id)}
               aria-pressed={active}
-              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
+              className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
                 active
                   ? 'bg-sky-600 text-white shadow-sm'
                   : 'text-slate-700 dark:text-slate-200 hover:bg-white/75 dark:hover:bg-slate-900/55'
@@ -261,7 +261,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
               />
             </div>
             <div>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <label htmlFor="ch4-density-third" className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {densityTargetMode === 'find_percent' ? 'كتلة المذاب m₁ (g)' : 'النسبة الكتلية المعطاة (%)'}
                 </label>
@@ -270,7 +270,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
                   onClick={() =>
                     setDensityTargetMode((prev) => (prev === 'find_percent' ? 'find_mass' : 'find_percent'))
                   }
-                  className="text-[11px] font-medium text-sky-700 dark:text-sky-400 hover:underline"
+                  className="min-h-[44px] px-2.5 rounded-lg text-[11px] font-medium text-sky-700 dark:text-sky-400 hover:bg-sky-500/10"
                 >
                   {densityTargetMode === 'find_percent' ? 'إدخال النسبة بدلاً؟' : 'إدخال الكتلة بدلاً؟'}
                 </button>

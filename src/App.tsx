@@ -5,6 +5,7 @@ import { ChaptersView } from './components/ChaptersView';
 import { LabsView, type LabTool } from './components/LabsView';
 import { ControlPanelView } from './components/ControlPanelView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import type { User } from 'firebase/auth';
 import {
   subscribeToAnnouncements,
@@ -33,6 +34,7 @@ import {
 } from './utils/announcements';
 
 export default function App() {
+  const isOnline = useOnlineStatus();
   const [progress, setProgress] = useState<StudyProgressState>(() => loadProgressFromStorage());
   const [activeTab, setActiveTab] = useState<AppTab>('chapters');
   const [labTool, setLabTool] = useState<LabTool>('atomic');
@@ -40,6 +42,11 @@ export default function App() {
   const [announcements, setAnnouncements] = useState<ChannelAnnouncement[]>(() =>
     loadAnnouncementsCache()
   );
+  const [announcementsLoading, setAnnouncementsLoading] = useState<boolean>(
+    () => loadAnnouncementsCache().length === 0
+  );
+  const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
+  const [announcementsRetryNonce, setAnnouncementsRetryNonce] = useState<number>(0);
   const [lastSeenAnnouncementMs, setLastSeenAnnouncementMs] = useState<number>(() =>
     loadLastSeenAnnouncementMs()
   );
@@ -51,19 +58,32 @@ export default function App() {
       setControlLinks(cloudLinks);
       saveControlLinksCache(cloudLinks);
     });
-    const unsubAnnouncements = subscribeToAnnouncements((cloudAnnouncements) => {
-      setAnnouncements(cloudAnnouncements);
-      saveAnnouncementsCache(cloudAnnouncements);
-    });
     const unsubAuth = subscribeToAuth((user) => {
       setFirebaseUser(user);
     });
     return () => {
       unsubLinks();
-      unsubAnnouncements();
       unsubAuth();
     };
   }, []);
+
+  useEffect(() => {
+    const unsubAnnouncements = subscribeToAnnouncements(
+      (cloudAnnouncements) => {
+        setAnnouncements(cloudAnnouncements);
+        saveAnnouncementsCache(cloudAnnouncements);
+        setAnnouncementsLoading(false);
+        setAnnouncementsError(null);
+      },
+      () => {
+        setAnnouncementsLoading(false);
+        setAnnouncementsError('تعذر مزامنة الإشعارات السحابية. تحقق من الاتصال وحاول مجدداً.');
+      }
+    );
+    return () => {
+      unsubAnnouncements();
+    };
+  }, [announcementsRetryNonce]);
 
   const unreadAnnouncementsCount = countUnreadAnnouncements(
     announcements,
@@ -74,6 +94,12 @@ export default function App() {
     const latestMs = Math.max(getLatestAnnouncementMs(announcements), Date.now());
     setLastSeenAnnouncementMs(latestMs);
     saveLastSeenAnnouncementMs(latestMs);
+  };
+
+  const handleRetryAnnouncements = () => {
+    setAnnouncementsError(null);
+    setAnnouncementsLoading(true);
+    setAnnouncementsRetryNonce((n) => n + 1);
   };
 
   useEffect(() => {
@@ -163,6 +189,10 @@ export default function App() {
                   malzamaAnswers={progress.malzamaAnswers}
                   controlLinks={controlLinks}
                   announcements={announcements}
+                  announcementsLoading={announcementsLoading}
+                  announcementsError={announcementsError}
+                  isOffline={!isOnline}
+                  onRetryAnnouncements={handleRetryAnnouncements}
                   unreadAnnouncementsCount={unreadAnnouncementsCount}
                   onMarkAnnouncementsSeen={handleMarkAnnouncementsSeen}
                   onPageChanged={handleMalzamaPageChanged}

@@ -44,7 +44,7 @@ export const PWAInstallButton: React.FC = () => {
                   type="button"
                   onClick={() => setShowGuide(false)}
                   aria-label="إغلاق نافذة التثبيت"
-                  className="min-h-[36px] min-w-[36px] rounded-xl glass-subtle flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  className="min-h-[44px] min-w-[44px] rounded-xl glass-subtle flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>

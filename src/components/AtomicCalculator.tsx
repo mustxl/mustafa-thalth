@@ -111,7 +111,7 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
               key={z}
               type="button"
               onClick={() => handleNumberChange(String(z))}
-              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 whitespace-nowrap shrink-0 border ${
+              className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-medium transition-all duration-150 whitespace-nowrap shrink-0 border ${
                 active
                   ? 'bg-sky-600 text-white border-sky-600 shadow-sm shadow-sky-600/20'
                   : 'glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80'

@@ -1,7 +1,16 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, CheckCheck, Eye, Lock, MessageCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCheck,
+  Eye,
+  Lock,
+  MessageCircle,
+  RefreshCw,
+  WifiOff,
+} from 'lucide-react';
 import {
   splitAnnouncementTextSegments,
   type ChannelAnnouncement,
@@ -10,6 +19,10 @@ import {
 interface ChannelFeedModalProps {
   isOpen: boolean;
   announcements: ChannelAnnouncement[];
+  isLoading?: boolean;
+  errorMessage?: string | null;
+  isOffline?: boolean;
+  onRetry?: () => void;
   onClose: () => void;
 }
 
@@ -42,6 +55,10 @@ function formatArabicTime(ms: number): string {
 export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
   isOpen,
   announcements,
+  isLoading = false,
+  errorMessage = null,
+  isOffline = false,
+  onRetry,
   onClose,
 }) => {
   const feedEndRef = useRef<HTMLDivElement | null>(null);
@@ -81,6 +98,10 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
 
   if (typeof document === 'undefined') return null;
 
+  const showLoadingSkeleton = isLoading && !isOffline && !errorMessage && announcements.length === 0;
+  const showFullErrorCard = Boolean(errorMessage) && announcements.length === 0;
+  const showEmptyCard = !showLoadingSkeleton && !showFullErrorCard && announcements.length === 0;
+
   return createPortal(
     <AnimatePresence>
       {isOpen && (
@@ -97,7 +118,7 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
           className="fixed inset-0 z-50 flex flex-col bg-[#e7eff7] dark:bg-[#0b141a]"
         >
           {/* Telegram / WhatsApp Channel Header */}
-          <header className="shrink-0 border-b border-slate-200/80 dark:border-slate-800/90 bg-white/95 dark:bg-[#16202a]/95 backdrop-blur-md">
+          <header className="pt-safe shrink-0 border-b border-slate-200/80 dark:border-slate-800/90 bg-white/95 dark:bg-[#16202a]/95 backdrop-blur-md">
             <div className="max-w-3xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
@@ -146,8 +167,94 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
               className="pointer-events-none fixed inset-0 top-16 bottom-14 opacity-40 dark:opacity-20 bg-[radial-gradient(circle_at_20%_20%,rgba(14,165,233,0.14),transparent_45%),radial-gradient(circle_at_80%_75%,rgba(20,184,166,0.12),transparent_45%)]"
             />
 
-            <div className="relative max-w-3xl mx-auto space-y-5">
-              {announcements.length === 0 ? (
+            <div className="relative max-w-3xl mx-auto space-y-4 sm:space-y-5">
+              {isOffline && (
+                <div
+                  role="status"
+                  data-testid="channel-offline-banner"
+                  className="rounded-xl bg-amber-50/95 dark:bg-amber-950/60 border border-amber-300/80 dark:border-amber-800 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>وضع عدم الاتصال — يتم عرض الإشعارات المحفوظة على جهازك</span>
+                  </div>
+                </div>
+              )}
+
+              {errorMessage && announcements.length > 0 && (
+                <div
+                  role="alert"
+                  data-testid="channel-sync-error-banner"
+                  className="rounded-xl bg-red-50/95 dark:bg-red-950/60 border border-red-300/80 dark:border-red-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-red-900 dark:text-red-200"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-red-600 dark:text-red-400" />
+                    <span>{errorMessage}</span>
+                  </div>
+                  {onRetry && (
+                    <button
+                      type="button"
+                      onClick={onRetry}
+                      className="min-h-[44px] px-3.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>إعادة المحاولة</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {showLoadingSkeleton && (
+                <div
+                  data-testid="channel-loading-state"
+                  aria-label="جارٍ تحميل الإشعارات"
+                  className="space-y-3 pt-2"
+                >
+                  {[0, 1, 2].map((idx) => (
+                    <div
+                      key={idx}
+                      className="max-w-[88%] sm:max-w-[78%] rounded-2xl rounded-tr-sm bg-white/85 dark:bg-[#18222d]/85 border border-slate-200/70 dark:border-slate-800 p-4 space-y-2.5"
+                    >
+                      <div className="h-3.5 w-32 rounded-md skeleton-shimmer" />
+                      <div className="h-3.5 w-full rounded-md skeleton-shimmer" />
+                      <div className="h-3.5 w-4/5 rounded-md skeleton-shimmer" />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {showFullErrorCard && (
+                <div
+                  role="alert"
+                  data-testid="channel-error-state"
+                  className="mx-auto max-w-md mt-12 rounded-2xl bg-white/95 dark:bg-[#18222d]/95 border border-red-200 dark:border-red-900/70 p-6 text-center shadow-sm space-y-4"
+                >
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-red-500/12 text-red-600 dark:text-red-400 flex items-center justify-center">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                      تعذر تحميل الإشعارات
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {errorMessage}
+                    </p>
+                  </div>
+                  {onRetry && (
+                    <button
+                      type="button"
+                      onClick={onRetry}
+                      data-testid="channel-retry-btn"
+                      className="min-h-[44px] px-5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>إعادة المحاولة</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {showEmptyCard && (
                 <div
                   data-testid="channel-empty-state"
                   className="mx-auto max-w-md mt-12 rounded-2xl bg-white/90 dark:bg-[#18222d]/95 border border-slate-200/80 dark:border-slate-800 p-6 text-center shadow-sm space-y-3"
@@ -161,8 +268,22 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                     ستظهر هنا جميع التبليغات والملاحظات المهمة التي يرسلها الأستاذ مصطفى الأعرجي فور نشرها.
                   </p>
+                  {onRetry && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={onRetry}
+                        className="min-h-[44px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>تحديث القناة</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ) : (
+              )}
+
+              {announcements.length > 0 &&
                 groupedByDay.map((group) => (
                   <div key={group.dateLabel} className="space-y-3">
                     <div className="flex justify-center">
@@ -212,16 +333,15 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
                       })}
                     </div>
                   </div>
-                ))
-              )}
+                ))}
 
               <div ref={feedEndRef} />
             </div>
           </div>
 
           {/* Read-Only Channel Footer (No Reply Input) */}
-          <footer className="shrink-0 border-t border-slate-200/80 dark:border-slate-800/90 bg-white/95 dark:bg-[#16202a]/95 backdrop-blur-md">
-            <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
+          <footer className="pb-safe shrink-0 border-t border-slate-200/80 dark:border-slate-800/90 bg-white/95 dark:bg-[#16202a]/95 backdrop-blur-md">
+            <div className="max-w-3xl mx-auto px-4 min-h-14 flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
               <Lock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
               <span>للمشاهدة فقط — قناة إشعارات الأستاذ</span>
             </div>

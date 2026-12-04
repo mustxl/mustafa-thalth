@@ -35,6 +35,7 @@ import {
   sanitizeAnnouncementMessage,
   type ChannelAnnouncement,
 } from '../utils/announcements';
+import { triggerLightHaptic } from '../utils/haptics';
 
 interface ControlPanelViewProps {
   links: ControlLinkSlot[];
@@ -211,6 +212,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
         return;
       }
       setPassword('');
+      triggerLightHaptic();
       onAuthenticated(data.token);
     } catch {
       setLoginError('تعذر الاتصال بالخادم للتحقق من بيانات المشرف.');
@@ -299,6 +301,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       const saved = await saveControlLinksToFirestore(validated, activeUser);
       setDraftLinks(saved);
       onLinksUpdated(saved);
+      triggerLightHaptic();
       setSaveMessage('تم الحفظ في قاعدة البيانات السحابية وستظهر الأيقونات الآن لجميع الطلاب فوراً.');
     } catch (err) {
       setSaveError(formatFirebaseErrorMessage(err));
@@ -327,6 +330,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       }
       await publishAnnouncementToFirestore(clean, activeUser);
       setAnnouncementText('');
+      triggerLightHaptic();
       setAnnouncementSuccess(
         'تم إرسال الإشعار بنجاح، وسيظهر إشعار جديد في قسم الملزمة لجميع من يمتلك الرابط.'
       );
@@ -439,13 +443,13 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                     setLoginError(null);
                   }}
                   placeholder="أدخل كلمة المرور"
-                  className="w-full min-h-[46px] px-3.5 pl-11 rounded-xl glass-subtle border text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="w-full min-h-[46px] px-3.5 pl-12 rounded-xl glass-subtle border text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                  className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 flex items-center justify-center"
+                  className="absolute left-1 top-1/2 -translate-y-1/2 w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 flex items-center justify-center"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -492,7 +496,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
         <button
           type="button"
           onClick={onLogout}
-          className="min-h-[40px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+          className="min-h-[44px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
         >
           <LogOut className="w-4 h-4" />
           <span>قفل التحكم</span>
@@ -533,7 +537,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
           <button
             type="button"
             onClick={() => void signOutControlAdmin()}
-            className="min-h-[38px] px-3 py-1.5 rounded-xl glass-icon-btn text-xs font-semibold text-slate-700 dark:text-slate-200"
+            className="min-h-[44px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-semibold text-slate-700 dark:text-slate-200"
           >
             تبديل الحساب
           </button>
@@ -543,7 +547,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
             disabled={isAuthorizingCloud}
             data-testid="control-google-signin-btn"
             onClick={() => void handleCloudSignIn()}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5"
           >
             <ShieldCheck className="w-4 h-4" />
             <span>{isAuthorizingCloud ? 'جارٍ التوثيق...' : 'توثيق بحساب Google'}</span>
@@ -583,7 +587,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleClearSlot(idx)}
-                      className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline flex items-center gap-1"
+                      className="min-h-[44px] px-2.5 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 flex items-center gap-1"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>مسح</span>
@@ -638,7 +642,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                     value={slot.url}
                     onChange={(e) => handleUrlChange(idx, e.target.value)}
                     placeholder="https://t.me/..."
-                    className="w-full min-h-[42px] px-3 rounded-xl glass-subtle border text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full min-h-[44px] px-3 rounded-xl glass-subtle border text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
               </div>
@@ -783,7 +787,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                     disabled={deletingAnnouncementId === item.id}
                     onClick={() => void handleDeleteAnnouncement(item.id)}
                     aria-label="حذف الإشعار"
-                    className="min-h-[36px] min-w-[36px] rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-50 flex items-center justify-center shrink-0"
+                    className="min-h-[44px] min-w-[44px] rounded-xl text-red-600 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-50 flex items-center justify-center shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
