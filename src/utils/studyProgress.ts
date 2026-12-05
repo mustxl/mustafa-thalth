@@ -10,8 +10,11 @@ import {
 import { MINISTERIAL_EXAMS } from '../data/ministerialExams.ts';
 import { normalizeArabicSearch } from './chemistryLogic.ts';
 
+export type ColorThemeId = 'sky' | 'pink' | 'emerald';
+
 export interface StudyProgressState {
   theme: 'light' | 'dark';
+  colorTheme: ColorThemeId;
   lastChapterId: number;
   lastMalzamaPage: number;
   completedChapters: number[];
@@ -27,6 +30,7 @@ export const STORAGE_KEY = 'chem3_iq_study_progress_v1';
 export function createDefaultProgress(): StudyProgressState {
   return {
     theme: 'light',
+    colorTheme: 'sky',
     lastChapterId: 1,
     lastMalzamaPage: 1,
     completedChapters: [],
@@ -44,6 +48,8 @@ export function sanitizeProgressState(raw: unknown): StudyProgressState {
   const obj = raw as Record<string, unknown>;
 
   const theme = obj.theme === 'dark' ? 'dark' : 'light';
+  const colorTheme: ColorThemeId =
+    obj.colorTheme === 'pink' || obj.colorTheme === 'emerald' ? obj.colorTheme : 'sky';
   const lastChapterId =
     typeof obj.lastChapterId === 'number' &&
     Number.isInteger(obj.lastChapterId) &&
@@ -109,6 +115,7 @@ export function sanitizeProgressState(raw: unknown): StudyProgressState {
 
   return {
     theme,
+    colorTheme,
     lastChapterId,
     lastMalzamaPage,
     completedChapters,

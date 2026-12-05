@@ -36,6 +36,7 @@ test('sanitizeProgressState keeps valid fields and rejects corrupt input', () =>
 
   const sanitized = sanitizeProgressState({
     theme: 'dark',
+    colorTheme: 'pink',
     lastChapterId: 4,
     lastMalzamaPage: 48,
     completedChapters: [3, 1, 3, 99, -1],
@@ -47,6 +48,7 @@ test('sanitizeProgressState keeps valid fields and rejects corrupt input', () =>
   });
 
   assert.equal(sanitized.theme, 'dark');
+  assert.equal(sanitized.colorTheme, 'pink');
   assert.equal(sanitized.lastChapterId, 4);
   assert.equal(sanitized.lastMalzamaPage, 48);
   assert.deepEqual(sanitized.completedChapters, [1, 3]);
@@ -56,7 +58,9 @@ test('sanitizeProgressState keeps valid fields and rejects corrupt input', () =>
   assert.equal(sanitized.quizzesCompleted, 2);
   assert.equal(sanitized.bestQuizPercent, 80);
 
-  // Page 1 is the uploaded cover; out-of-range values reset safely to page 1
+  // Page 1 is the uploaded cover; out-of-range values reset safely to page 1; invalid colorTheme defaults to sky
+  assert.equal(sanitizeProgressState({ colorTheme: 'emerald' }).colorTheme, 'emerald');
+  assert.equal(sanitizeProgressState({ colorTheme: 'invalid-theme' }).colorTheme, 'sky');
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 1 }).lastMalzamaPage, 1);
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 0 }).lastMalzamaPage, 1);
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 999 }).lastMalzamaPage, 1);

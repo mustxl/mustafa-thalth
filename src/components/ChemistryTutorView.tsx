@@ -47,6 +47,18 @@ export const ChemistryTutorView: React.FC<ChemistryTutorViewProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const lastAutoSentRef = useRef<string | null>(null);
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const sendMessage = useCallback(
     async (textToSend: string) => {
@@ -59,21 +71,23 @@ export const ChemistryTutorView: React.FC<ChemistryTutorViewProps> = ({
         text: trimmed,
       };
 
-      let historyPayload: Array<{ role: 'user' | 'model'; text: string }> = [];
-      setMessages((prev) => {
-        historyPayload = prev
-          .filter((m) => m.id !== 'welcome')
-          .map((m) => ({ role: m.role, text: m.text }));
-        return [...prev, userMsg];
-      });
+      const historyPayload = messagesRef.current
+        .filter((m) => m.id !== 'welcome')
+        .map((m) => ({ role: m.role, text: m.text }));
 
+      setMessages((prev) => [...prev, userMsg]);
       setInput('');
       setIsLoading(true);
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       try {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             message: trimmed,
             history: historyPayload,
@@ -87,6 +101,8 @@ export const ChemistryTutorView: React.FC<ChemistryTutorViewProps> = ({
           throw new Error('FALLBACK_TO_LOCAL');
         }
 
+        if (controller.signal.aborted) return;
+
         setMessages((prev) => [
           ...prev,
           {
@@ -96,7 +112,11 @@ export const ChemistryTutorView: React.FC<ChemistryTutorViewProps> = ({
             thinkingLevel: data.thinkingLevel,
           },
         ]);
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        if (controller.signal.aborted) return;
         // Graceful offline/local curriculum answer — never expose technical developer key errors to students
         const localReply = answerFromLocalCurriculum(trimmed);
         setMessages((prev) => [
@@ -109,7 +129,10 @@ export const ChemistryTutorView: React.FC<ChemistryTutorViewProps> = ({
           },
         ]);
       } finally {
-        setIsLoading(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setIsLoading(false);
+        }
       }
     },
     [isLoading, mode, thinkingMode]
@@ -133,6 +156,9 @@ export const ChemistryTutorView: React.FC<ChemistryTutorViewProps> = ({
   };
 
   const handleReset = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsLoading(false);
     setMessages([
       {
         id: 'welcome',

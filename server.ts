@@ -1,20 +1,20 @@
 import express from 'express';
 import http from 'http';
 import path from 'path';
-import fs from 'fs';
-import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { answerFromLocalCurriculum } from './src/utils/studyProgress.ts';
+import { answerFromLocalCurriculum } from './src/utils/studyProgress';
 import {
-  CONTROL_SLOTS_COUNT,
-  createEmptyControlSlots,
-  isSafeImageDataUrl,
-  sanitizeControlSlots,
-  sanitizeHttpUrl,
-  type ControlLinkSlot,
-} from './src/utils/controlLinks.ts';
+  checkChatRateLimit,
+  clearLoginAttempts,
+  extractClientIp,
+  isLoginRateLimited,
+  issueControlSessionToken,
+  recordFailedLoginAttempt,
+  verifyControlAdminEmail,
+  verifyControlPassword,
+} from './src/server/controlAuth';
 
 dotenv.config();
 
@@ -23,136 +23,6 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
-
-const CONTROL_DATA_DIR = path.resolve(__dirname, 'data');
-const CONTROL_LINKS_FILE = path.resolve(CONTROL_DATA_DIR, 'control-links.json');
-const CONTROL_ADMIN_EMAIL_SALT = 'mustafa_chem_admin_email_v1';
-const CONTROL_ADMIN_EMAIL_SCRYPT_HEX =
-  'e19fcf7b8b21c688a54df4a32d2d8d612584849c1e5f49d3992b202b79e574d7f58bbae4346cbfea1bbac1f3111fe5fb08f7aa7ad9a16226370d05bbd39d09dd';
-const CONTROL_PASS_SALT = 'mustafa_chem_ctrl_v1';
-const CONTROL_PASS_SCRYPT_HEX =
-  '364fbccc494f4ba055b50c6ed8d52d71046d6f97d66b006e9db3d9f2e5318ffe1f5ffe3c3099a0b5f2be5375dbbf763e1324ab11ca1282a8019f58697c26d4f6';
-const SESSION_SIGNING_SECRET =
-  process.env.CONTROL_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_MAX_FAILURES = 10;
-
-const loginAttempts = new Map<string, { failures: number; resetAt: number }>();
-
-function readPersistedControlLinks(): ControlLinkSlot[] {
-  try {
-    if (!fs.existsSync(CONTROL_LINKS_FILE)) {
-      return createEmptyControlSlots();
-    }
-    const raw = fs.readFileSync(CONTROL_LINKS_FILE, 'utf8');
-    return sanitizeControlSlots(JSON.parse(raw));
-  } catch {
-    return createEmptyControlSlots();
-  }
-}
-
-let cachedControlLinks: ControlLinkSlot[] = readPersistedControlLinks();
-
-function writePersistedControlLinks(slots: ControlLinkSlot[]): void {
-  cachedControlLinks = slots;
-  try {
-    fs.mkdirSync(CONTROL_DATA_DIR, { recursive: true });
-    const tempFile = path.resolve(CONTROL_DATA_DIR, `control-links.${process.pid}.tmp`);
-    fs.writeFileSync(tempFile, JSON.stringify(slots, null, 2), 'utf8');
-    fs.renameSync(tempFile, CONTROL_LINKS_FILE);
-  } catch {
-    // Keep in-memory state if container filesystem is read-only
-  }
-}
-
-function timingSafeSha256Equal(a: string, b: string): boolean {
-  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
-  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
-  return crypto.timingSafeEqual(hashA, hashB);
-}
-
-function getValidEnvOverride(raw: string | undefined, requireEmail = false): string | null {
-  const val = raw?.trim();
-  if (!val) return null;
-  const lower = val.toLowerCase();
-  if (lower === 'undefined' || lower === 'null' || lower === 'none' || val.startsWith('MY_')) {
-    return null;
-  }
-  if (requireEmail && (!lower.includes('@') || !lower.includes('.'))) {
-    return null;
-  }
-  return val;
-}
-
-function verifyControlAdminEmail(candidate: string): boolean {
-  const normalized = candidate.trim().toLowerCase();
-  if (!normalized || normalized.length > 254) return false;
-  const envEmail = getValidEnvOverride(process.env.CONTROL_ADMIN_EMAIL, true)?.toLowerCase();
-  if (envEmail) {
-    return timingSafeSha256Equal(normalized, envEmail);
-  }
-  const derived = crypto.scryptSync(normalized, CONTROL_ADMIN_EMAIL_SALT, 64);
-  const expected = Buffer.from(CONTROL_ADMIN_EMAIL_SCRYPT_HEX, 'hex');
-  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
-}
-
-function verifyControlPassword(candidate: string): boolean {
-  if (!candidate || candidate.length > 256) return false;
-  const envPass = getValidEnvOverride(process.env.CONTROL_PANEL_PASSWORD, false);
-  if (envPass) {
-    return timingSafeSha256Equal(candidate, envPass);
-  }
-  const derived = crypto.scryptSync(candidate, CONTROL_PASS_SALT, 64);
-  const expected = Buffer.from(CONTROL_PASS_SCRYPT_HEX, 'hex');
-  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
-}
-
-function issueControlSessionToken(): string {
-  const now = Date.now();
-  const payload = Buffer.from(
-    JSON.stringify({ role: 'control_admin', iat: now, exp: now + SESSION_TTL_MS }),
-    'utf8'
-  ).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
-    .update(payload)
-    .digest('base64url');
-  return `${payload}.${sig}`;
-}
-
-function verifyControlSessionToken(authHeader: string | undefined): boolean {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
-  const token = authHeader.slice('Bearer '.length).trim();
-  const parts = token.split('.');
-  if (parts.length !== 2) return false;
-  const [payload, sig] = parts;
-  if (!payload || !sig) return false;
-
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
-    .update(payload)
-    .digest('base64url');
-  const sigBuf = Buffer.from(sig, 'utf8');
-  const expectedBuf = Buffer.from(expectedSig, 'utf8');
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return false;
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-      role?: unknown;
-      exp?: unknown;
-    };
-    return (
-      parsed.role === 'control_admin' &&
-      typeof parsed.exp === 'number' &&
-      parsed.exp > Date.now()
-    );
-  } catch {
-    return false;
-  }
-}
 
 const SYSTEM_INSTRUCTIONS: Record<string, string> = {
   explain: `أنت مدرس كيمياء عراقي خبير متخصص في منهج الكيمياء للصف الثالث المتوسط (الكتاب المنهجي الرسمي وملزمة الأستاذ مصطفى الأعرجي).
@@ -174,6 +44,7 @@ interface IncomingMessage {
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -181,21 +52,21 @@ async function startServer() {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
-  app.use(express.json({ limit: '1.5mb' }));
+
+  app.use('/api/chat', express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '128kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
 
-  app.get('/api/control/links', (_req, res) => {
-    res.json({ links: cachedControlLinks });
-  });
-
-  app.post('/api/control/login', (req, res) => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    const record = loginAttempts.get(ip);
-    if (record && record.resetAt > now && record.failures >= LOGIN_MAX_FAILURES) {
+  app.post('/api/control/login', async (req, res) => {
+    const ip = extractClientIp(
+      req.ip,
+      req.headers['x-forwarded-for'],
+      req.socket.remoteAddress
+    );
+    if (isLoginRateLimited(ip)) {
       return res.status(429).json({
         error: 'تم تجاوز عدد المحاولات المسموح به. يرجى المحاولة لاحقاً.',
       });
@@ -205,12 +76,9 @@ async function startServer() {
     const email = typeof req.body?.email === 'string' ? req.body.email : '';
 
     if (action === 'verify-admin-email') {
-      if (!verifyControlAdminEmail(email)) {
-        const nextRecord =
-          record && record.resetAt > now
-            ? { failures: record.failures + 1, resetAt: record.resetAt }
-            : { failures: 1, resetAt: now + LOGIN_WINDOW_MS };
-        loginAttempts.set(ip, nextRecord);
+      const authorized = await verifyControlAdminEmail(email);
+      if (!authorized) {
+        recordFailedLoginAttempt(ip);
         return res.status(403).json({
           authorized: false,
           error: 'هذا البريد الإلكتروني غير مخوّل للدخول إلى قسم التحكم.',
@@ -220,67 +88,45 @@ async function startServer() {
     }
 
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!verifyControlAdminEmail(email) || !verifyControlPassword(password)) {
-      const nextRecord =
-        record && record.resetAt > now
-          ? { failures: record.failures + 1, resetAt: record.resetAt }
-          : { failures: 1, resetAt: now + LOGIN_WINDOW_MS };
-      loginAttempts.set(ip, nextRecord);
+    const [emailOk, passwordOk] = await Promise.all([
+      verifyControlAdminEmail(email),
+      verifyControlPassword(password),
+    ]);
+
+    if (!emailOk || !passwordOk) {
+      recordFailedLoginAttempt(ip);
       return res.status(401).json({
         error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
       });
     }
 
-    loginAttempts.delete(ip);
+    clearLoginAttempts(ip);
     return res.json({ token: issueControlSessionToken() });
   });
 
-  app.put('/api/control/links', (req, res) => {
-    if (!verifyControlSessionToken(req.headers.authorization)) {
-      return res.status(401).json({
-        error: 'انتهت جلسة التحكم. يرجى إدخال كلمة المرور مجدداً.',
-      });
-    }
-
-    const rawSlots = req.body?.links;
-    if (!Array.isArray(rawSlots) || rawSlots.length > CONTROL_SLOTS_COUNT) {
-      return res.status(400).json({ error: 'تنسيق الروابط غير صالح.' });
-    }
-
-    for (let i = 0; i < rawSlots.length; i++) {
-      const item = rawSlots[i];
-      if (!item || typeof item !== 'object') {
-        return res.status(400).json({ error: 'بيانات الخانة غير صالحة.' });
-      }
-      const urlCheck = sanitizeHttpUrl((item as Record<string, unknown>).url);
-      if (urlCheck === null) {
-        return res.status(400).json({
-          error: `الرابط في الخانة ${i + 1} غير صالح. يرجى إدخال رابط يبدأ بـ https:// أو http://`,
-        });
-      }
-      const iconCheck = isSafeImageDataUrl((item as Record<string, unknown>).iconDataUrl);
-      if (!iconCheck) {
-        return res.status(400).json({
-          error: `صورة الأيقونة في الخانة ${i + 1} غير صالحة أو كبيرة جداً.`,
-        });
-      }
-    }
-
-    const normalized = sanitizeControlSlots(rawSlots);
-    writePersistedControlLinks(normalized);
-    return res.json({ links: normalized });
-  });
-
   app.post('/api/chat', async (req, res) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const ip = extractClientIp(
+      req.ip,
+      req.headers['x-forwarded-for'],
+      req.socket.remoteAddress
+    );
+    const rateCheck = checkChatRateLimit(ip);
+    if (!rateCheck.allowed) {
+      return res.status(429).json({ error: rateCheck.error });
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
     const { message, history = [], mode = 'explain', thinkingMode = false } = req.body ?? {};
     if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
       return res.status(400).json({ error: 'يرجى كتابة سؤال كيميائي واضح قبل الإرسال.' });
     }
 
+    const localAnswer = answerFromLocalCurriculum(message);
+
     if (!apiKey) {
       return res.json({
-        reply: answerFromLocalCurriculum(message),
+        reply: localAnswer,
         isLocalFallback: true,
       });
     }
@@ -290,13 +136,23 @@ async function startServer() {
 
     const formattedHistory = Array.isArray(history)
       ? (history as IncomingMessage[])
-          .filter((m) => m && (m.role === 'user' || m.role === 'model') && typeof m.text === 'string' && m.text.trim())
+          .filter(
+            (m) =>
+              m &&
+              (m.role === 'user' || m.role === 'model') &&
+              typeof m.text === 'string' &&
+              m.text.trim()
+          )
           .slice(-16)
           .map((m) => ({
             role: m.role,
-            parts: [{ text: m.text }],
+            parts: [{ text: m.text.slice(0, 4000) }],
           }))
       : [];
+
+    const groundedMessage = localAnswer
+      ? `سؤال الطالب: ${message.trim()}\n\nمقتطف مرجعي من المنهج والملزمة (التزم به نصاً عند التطابق):\n${localAnswer.slice(0, 3000)}`
+      : message.trim();
 
     try {
       const ai = new GoogleGenAI({
@@ -309,7 +165,7 @@ async function startServer() {
       });
 
       const chat = ai.chats.create({
-        model: 'gemini-4-hydrogen',
+        model: modelName,
         history: formattedHistory,
         config: {
           systemInstruction,
@@ -320,7 +176,7 @@ async function startServer() {
       });
 
       const response = await chat.sendMessage({
-        message: message.trim(),
+        message: groundedMessage,
       });
 
       const reply = response.text?.trim();
@@ -332,12 +188,14 @@ async function startServer() {
 
       return res.json({
         reply,
-        model: 'gemini-4-hydrogen',
+        model: modelName,
         thinkingLevel: thinkingMode ? 'HIGH' : 'LOW',
       });
-    } catch {
+    } catch (error) {
+      const errName = error instanceof Error ? error.name : 'UnknownError';
+      console.error(`Gemini chat fallback triggered (${errName})`);
       return res.json({
-        reply: answerFromLocalCurriculum(message),
+        reply: localAnswer,
         isLocalFallback: true,
       });
     }
@@ -423,8 +281,19 @@ export class ErrorOverlay extends HTMLElement {}
     app.use(
       express.static(distPath, {
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('sw.js') || filePath.endsWith('registerSW.js')) {
+          if (
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('registerSW.js') ||
+            filePath.endsWith('index.html')
+          ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (
+            filePath.includes(`${path.sep}malzama-pages${path.sep}`) ||
+            filePath.includes(`${path.sep}malzama-diagrams${path.sep}`)
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=604800');
           } else if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
           }
@@ -432,6 +301,7 @@ export class ErrorOverlay extends HTMLElement {}
       })
     );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

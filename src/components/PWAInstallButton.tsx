@@ -105,7 +105,7 @@ export const PWAInstallButton: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="mt-5 w-full min-h-[44px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold transition-colors"
+                className="mt-5 w-full min-h-[44px] rounded-xl theme-btn-primary text-sm font-bold transition-colors"
               >
                 فهمت
               </button>
@@ -121,10 +121,10 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={handleClick}
         aria-label="تثبيت التطبيق على الجهاز"
-        className={`min-h-[44px] md:min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-sky-600 ${
+        className={`min-h-[44px] md:min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] ${
           isInstallable
-            ? 'bg-sky-600 hover:bg-sky-700 text-white shadow-sm shadow-sky-600/20'
-            : 'glass-subtle text-sky-700 dark:text-sky-300 hover:bg-white/75 dark:hover:bg-slate-800/75'
+            ? 'theme-btn-primary shadow-sm'
+            : 'glass-subtle theme-text-accent hover:bg-white/75 dark:hover:bg-slate-800/75'
         }`}
       >
         <Download className="w-4 h-4 shrink-0" />

@@ -301,7 +301,7 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
                             data-testid={`channel-post-${item.id}`}
                             className="max-w-[92%] sm:max-w-[82%] rounded-2xl rounded-tr-sm bg-white dark:bg-[#18222d] border border-slate-200/80 dark:border-slate-800 px-4 py-3 shadow-sm space-y-2"
                           >
-                            <div className="text-xs font-bold text-sky-700 dark:text-sky-400">
+                            <div className="text-xs font-bold theme-text-accent">
                               {item.authorName}
                             </div>
 
@@ -314,7 +314,7 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     dir="ltr"
-                                    className="inline-block text-sky-600 dark:text-sky-400 underline underline-offset-2 hover:text-sky-700 dark:hover:text-sky-300 break-all"
+                                    className="inline-block theme-text-accent underline underline-offset-2 hover:opacity-80 break-all"
                                   >
                                     {seg.value}
                                   </a>
@@ -326,7 +326,7 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
 
                             <div className="flex items-center justify-end gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                               <span>{formatArabicTime(item.createdAtMs)}</span>
-                              <CheckCheck className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                              <CheckCheck className="w-3.5 h-3.5 theme-text-accent" />
                             </div>
                           </article>
                         );

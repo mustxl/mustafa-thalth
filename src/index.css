@@ -6,6 +6,67 @@
     --font-display: 'Cairo', system-ui, -apple-system, sans-serif;
     --font-sans: 'IBM Plex Sans Arabic', 'Cairo', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Theme 1: Sky (Default) */
+    --theme-primary: #0284c7;
+    --theme-primary-hover: #0369a1;
+    --theme-accent-text: #0369a1;
+    --theme-soft-bg: rgba(14, 165, 233, 0.14);
+    --theme-soft-border: rgba(56, 189, 248, 0.38);
+    --theme-glass-shadow: rgba(14, 116, 144, 0.08);
+    --theme-focus: #0284c7;
+  }
+
+  :root.dark {
+    --theme-primary: #0284c7;
+    --theme-primary-hover: #0369a1;
+    --theme-accent-text: #7dd3fc;
+    --theme-soft-bg: rgba(56, 189, 248, 0.16);
+    --theme-soft-border: rgba(56, 189, 248, 0.28);
+    --theme-glass-shadow: rgba(0, 0, 0, 0.42);
+    --theme-focus: #38bdf8;
+  }
+
+  /* Theme 2: Pink */
+  :root[data-color-theme="pink"] {
+    --theme-primary: #db2777;
+    --theme-primary-hover: #be185d;
+    --theme-accent-text: #be185d;
+    --theme-soft-bg: rgba(236, 72, 153, 0.14);
+    --theme-soft-border: rgba(244, 114, 182, 0.42);
+    --theme-glass-shadow: rgba(190, 24, 93, 0.09);
+    --theme-focus: #db2777;
+  }
+
+  :root[data-color-theme="pink"].dark {
+    --theme-primary: #db2777;
+    --theme-primary-hover: #be185d;
+    --theme-accent-text: #f9a8d4;
+    --theme-soft-bg: rgba(244, 114, 182, 0.17);
+    --theme-soft-border: rgba(244, 114, 182, 0.32);
+    --theme-glass-shadow: rgba(0, 0, 0, 0.45);
+    --theme-focus: #f472b6;
+  }
+
+  /* Theme 3: Emerald */
+  :root[data-color-theme="emerald"] {
+    --theme-primary: #047857;
+    --theme-primary-hover: #065f46;
+    --theme-accent-text: #047857;
+    --theme-soft-bg: rgba(16, 185, 129, 0.14);
+    --theme-soft-border: rgba(52, 211, 153, 0.4);
+    --theme-glass-shadow: rgba(4, 120, 87, 0.08);
+    --theme-focus: #059669;
+  }
+
+  :root[data-color-theme="emerald"].dark {
+    --theme-primary: #059669;
+    --theme-primary-hover: #047857;
+    --theme-accent-text: #6ee7b7;
+    --theme-soft-bg: rgba(52, 211, 153, 0.16);
+    --theme-soft-border: rgba(52, 211, 153, 0.3);
+    --theme-glass-shadow: rgba(0, 0, 0, 0.44);
+    --theme-focus: #34d399;
   }
 
   html {
@@ -33,9 +94,40 @@
   text-wrap: balance;
 }
 
+/* Theme utility bindings */
+.theme-btn-primary {
+  background-color: var(--theme-primary);
+  color: #ffffff;
+}
+
+.theme-btn-primary:hover:not(:disabled) {
+  background-color: var(--theme-primary-hover);
+}
+
+.theme-text-accent {
+  color: var(--theme-accent-text);
+}
+
+.theme-nav-active {
+  background-color: var(--theme-soft-bg);
+  border: 1px solid var(--theme-soft-border);
+}
+
+.theme-badge-soft {
+  background-color: var(--theme-soft-bg);
+  border: 1px solid var(--theme-soft-border);
+  color: var(--theme-accent-text);
+}
+
 /* Glassmorphism surface layers */
 .glass-panel {
-  @apply bg-white/62 dark:bg-slate-900/55 backdrop-blur-xl border border-white/65 dark:border-white/12 shadow-[0_8px_30px_rgba(14,116,144,0.07)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.42)];
+  @apply bg-white/62 dark:bg-slate-900/55 backdrop-blur-xl border border-white/65 dark:border-white/12;
+  box-shadow: 0 8px 30px var(--theme-glass-shadow);
+}
+
+.glass-card {
+  @apply bg-white/56 dark:bg-slate-900/48 backdrop-blur-xl border border-white/65 dark:border-white/12;
+  box-shadow: 0 6px 24px var(--theme-glass-shadow);
 }
 
 .glass-subtle {

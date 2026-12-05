@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  OAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -41,6 +42,10 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const appleProvider = new OAuthProvider('apple.com');
+appleProvider.addScope('email');
+appleProvider.addScope('name');
 
 export enum OperationType {
   CREATE = 'create',
@@ -280,4 +285,38 @@ export async function signInControlAdmin(): Promise<User> {
 
 export async function signOutControlAdmin(): Promise<void> {
   await signOut(auth);
+}
+
+export async function signInWithGoogleUser(): Promise<User> {
+  const credential = await signInWithPopup(auth, googleProvider);
+  return credential.user;
+}
+
+export async function signInWithAppleUser(): Promise<User> {
+  const credential = await signInWithPopup(auth, appleProvider);
+  return credential.user;
+}
+
+export async function signOutUser(): Promise<void> {
+  await signOut(auth);
+}
+
+export function formatStudentAuthError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'مزوّد تسجيل الدخول هذا غير مفعّل حالياً في إعدادات Firebase Authentication. فعّله من لوحة Firebase Console.';
+  }
+  if (msg.includes('auth/account-exists-with-different-credential')) {
+    return 'يوجد حساب مسجل مسبقاً بنفس البريد الإلكتروني عبر مزوّد آخر. جرّب الدخول بالمزوّد الذي سجلت به سابقاً.';
+  }
+  if (msg.includes('auth/popup-blocked')) {
+    return 'المتصفح منع نافذة تسجيل الدخول المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.';
+  }
+  if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
+    return 'تم إلغاء نافذة تسجيل الدخول قبل إكمال العملية.';
+  }
+  if (msg.includes('auth/unauthorized-domain') && typeof window !== 'undefined') {
+    return `يرجى إضافة النطاق الحالي (${window.location.hostname}) إلى Authorized domains في إعدادات Authentication داخل Firebase Console.`;
+  }
+  return 'تعذر تسجيل الدخول حالياً. تحقق من الاتصال بالإنترنت وحاول مرة أخرى.';
 }

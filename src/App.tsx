@@ -1,11 +1,18 @@
-import { useState, useEffect } from 'react';
+import { Suspense, lazy, useState, useEffect } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { HeaderNav, type AppTab } from './components/HeaderNav';
 import { ChaptersView } from './components/ChaptersView';
-import { LabsView, type LabTool } from './components/LabsView';
-import { ControlPanelView } from './components/ControlPanelView';
+import type { LabTool } from './components/LabsView';
+import { AuthGateView } from './components/AuthGateView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+
+const LabsView = lazy(() =>
+  import('./components/LabsView').then((mod) => ({ default: mod.LabsView }))
+);
+const ControlPanelView = lazy(() =>
+  import('./components/ControlPanelView').then((mod) => ({ default: mod.ControlPanelView }))
+);
 import type { User } from 'firebase/auth';
 import {
   subscribeToAnnouncements,
@@ -16,6 +23,7 @@ import {
   loadProgressFromStorage,
   saveProgressToStorage,
   resetMalzamaPageAnswers,
+  type ColorThemeId,
   type StudyProgressState,
 } from './utils/studyProgress';
 import {
@@ -33,11 +41,39 @@ import {
   type ChannelAnnouncement,
 } from './utils/announcements';
 
+const AMBIENT_MESH_STYLES: Record<
+  ColorThemeId,
+  { canvas: string; blob1: string; blob2: string; blob3: string }
+> = {
+  sky: {
+    canvas:
+      'from-sky-100/95 via-slate-50 to-teal-50/90 dark:from-slate-950 dark:via-slate-900 dark:to-sky-950',
+    blob1: 'bg-sky-300/35 dark:bg-sky-600/20',
+    blob2: 'bg-teal-200/35 dark:bg-teal-500/15',
+    blob3: 'bg-indigo-200/30 dark:bg-indigo-600/15',
+  },
+  pink: {
+    canvas:
+      'from-rose-100/95 via-pink-50 to-fuchsia-50/90 dark:from-slate-950 dark:via-[#1b0f18] dark:to-rose-950',
+    blob1: 'bg-pink-300/40 dark:bg-pink-600/22',
+    blob2: 'bg-rose-200/40 dark:bg-rose-500/18',
+    blob3: 'bg-fuchsia-200/30 dark:bg-fuchsia-600/15',
+  },
+  emerald: {
+    canvas:
+      'from-emerald-100/95 via-slate-50 to-teal-50/90 dark:from-slate-950 dark:via-[#0a1914] dark:to-emerald-950',
+    blob1: 'bg-emerald-300/35 dark:bg-emerald-600/20',
+    blob2: 'bg-teal-200/35 dark:bg-teal-500/16',
+    blob3: 'bg-lime-200/25 dark:bg-teal-700/15',
+  },
+};
+
 export default function App() {
   const isOnline = useOnlineStatus();
   const [progress, setProgress] = useState<StudyProgressState>(() => loadProgressFromStorage());
   const [activeTab, setActiveTab] = useState<AppTab>('chapters');
   const [labTool, setLabTool] = useState<LabTool>('atomic');
+  const [isMalzamaFullscreen, setIsMalzamaFullscreen] = useState<boolean>(false);
   const [controlLinks, setControlLinks] = useState<ControlLinkSlot[]>(() => loadControlLinksCache());
   const [announcements, setAnnouncements] = useState<ChannelAnnouncement[]>(() =>
     loadAnnouncementsCache()
@@ -52,22 +88,35 @@ export default function App() {
   );
   const [controlAuthToken, setControlAuthToken] = useState<string | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
 
   useEffect(() => {
-    const unsubLinks = subscribeToControlLinks((cloudLinks) => {
-      setControlLinks(cloudLinks);
-      saveControlLinksCache(cloudLinks);
-    });
     const unsubAuth = subscribeToAuth((user) => {
       setFirebaseUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setControlAuthToken(null);
+        setIsMalzamaFullscreen(false);
+      }
     });
     return () => {
-      unsubLinks();
       unsubAuth();
     };
   }, []);
 
   useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const unsubLinks = subscribeToControlLinks((cloudLinks) => {
+      setControlLinks(cloudLinks);
+      saveControlLinksCache(cloudLinks);
+    });
+    return () => {
+      unsubLinks();
+    };
+  }, [authReady, firebaseUser]);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
     const unsubAnnouncements = subscribeToAnnouncements(
       (cloudAnnouncements) => {
         setAnnouncements(cloudAnnouncements);
@@ -83,7 +132,7 @@ export default function App() {
     return () => {
       unsubAnnouncements();
     };
-  }, [announcementsRetryNonce]);
+  }, [announcementsRetryNonce, authReady, firebaseUser]);
 
   const unreadAnnouncementsCount = countUnreadAnnouncements(
     announcements,
@@ -109,6 +158,7 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
+    root.setAttribute('data-color-theme', progress.colorTheme);
     saveProgressToStorage(progress);
   }, [progress]);
 
@@ -119,7 +169,42 @@ export default function App() {
     }));
   };
 
+  const handleSelectColorTheme = (colorTheme: ColorThemeId) => {
+    setProgress((prev) => ({
+      ...prev,
+      colorTheme,
+    }));
+  };
+
+  const handleExitMalzamaFullscreen = () => {
+    setIsMalzamaFullscreen(false);
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    } catch {
+      // Ignore browser fullscreen exit errors inside iframes
+    }
+  };
+
+  const handleToggleMalzamaFullscreen = () => {
+    if (isMalzamaFullscreen) {
+      handleExitMalzamaFullscreen();
+      return;
+    }
+    setIsMalzamaFullscreen(true);
+    setActiveTab('chapters');
+    try {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    } catch {
+      // Ignore browser fullscreen API restrictions inside iframes
+    }
+  };
+
   const handleSelectTab = (tab: AppTab) => {
+    if (tab !== 'chapters' && isMalzamaFullscreen) {
+      handleExitMalzamaFullscreen();
+    }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -143,93 +228,145 @@ export default function App() {
     setProgress((prev) => resetMalzamaPageAnswers(prev, questionIds));
   };
 
+  const isAuthenticated = authReady && Boolean(firebaseUser);
+  const isChaptersFullscreen = isAuthenticated && isMalzamaFullscreen && activeTab === 'chapters';
+  const ambientMesh = AMBIENT_MESH_STYLES[progress.colorTheme] ?? AMBIENT_MESH_STYLES.sky;
+
   return (
     <MotionConfig reducedMotion="user">
       <div
         className={`relative text-slate-900 dark:text-slate-100 flex flex-col ${
-          activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+          isAuthenticated && activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen'
         }`}
       >
         {/* Ambient Translucent Canvas Mesh for Glassmorphism */}
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-gradient-to-br from-sky-100/95 via-slate-50 to-teal-50/90 dark:from-slate-950 dark:via-slate-900 dark:to-sky-950"
+          className={`pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-gradient-to-br transition-colors duration-300 ${ambientMesh.canvas}`}
         >
-          <div className="absolute -top-28 -right-24 w-[28rem] h-[28rem] rounded-full bg-sky-300/35 dark:bg-sky-600/20 blur-3xl" />
-          <div className="absolute top-1/3 -left-28 w-[26rem] h-[26rem] rounded-full bg-teal-200/35 dark:bg-teal-500/15 blur-3xl" />
-          <div className="absolute -bottom-32 right-1/3 w-[30rem] h-[30rem] rounded-full bg-indigo-200/30 dark:bg-indigo-600/15 blur-3xl" />
+          <div
+            className={`absolute -top-28 -right-24 w-[28rem] h-[28rem] rounded-full blur-3xl transition-colors duration-300 ${ambientMesh.blob1}`}
+          />
+          <div
+            className={`absolute top-1/3 -left-28 w-[26rem] h-[26rem] rounded-full blur-3xl transition-colors duration-300 ${ambientMesh.blob2}`}
+          />
+          <div
+            className={`absolute -bottom-32 right-1/3 w-[30rem] h-[30rem] rounded-full blur-3xl transition-colors duration-300 ${ambientMesh.blob3}`}
+          />
         </div>
 
-        <HeaderNav
-          activeTab={activeTab}
-          onSelectTab={handleSelectTab}
-          isDark={progress.theme === 'dark'}
-          onToggleTheme={handleToggleTheme}
-        />
+        {!authReady ? (
+          <main className="flex-1 min-h-dvh flex items-center justify-center px-4">
+            <div className="glass-panel rounded-2xl px-6 py-5 text-center space-y-2 max-w-xs w-full">
+              <p className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                ملزمة الكيمياء للصف الثالث المتوسط
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                جارٍ التحقق من الجلسة...
+              </p>
+            </div>
+          </main>
+        ) : !firebaseUser ? (
+          <AuthGateView />
+        ) : (
+          <>
+            {!isChaptersFullscreen && (
+              <HeaderNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+            )}
 
-        <main
-          className={
-            activeTab === 'chapters'
-              ? 'flex-1 min-h-0 w-full flex flex-col'
-              : 'flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 pt-5 pb-24 md:pb-12'
-          }
-        >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className={activeTab === 'chapters' ? 'flex-1 min-h-0 flex flex-col' : undefined}
+            <main
+              className={
+                activeTab === 'chapters'
+                  ? 'flex-1 min-h-0 w-full flex flex-col'
+                  : 'flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 pt-5 pb-24 md:pb-12'
+              }
             >
-              {activeTab === 'chapters' && (
-                <ChaptersView
-                  initialPageNumber={progress.lastMalzamaPage}
-                  malzamaAnswers={progress.malzamaAnswers}
-                  controlLinks={controlLinks}
-                  announcements={announcements}
-                  announcementsLoading={announcementsLoading}
-                  announcementsError={announcementsError}
-                  isOffline={!isOnline}
-                  onRetryAnnouncements={handleRetryAnnouncements}
-                  unreadAnnouncementsCount={unreadAnnouncementsCount}
-                  onMarkAnnouncementsSeen={handleMarkAnnouncementsSeen}
-                  onPageChanged={handleMalzamaPageChanged}
-                  onSelectMalzamaAnswer={handleSelectMalzamaAnswer}
-                  onResetMalzamaPageAnswers={handleResetMalzamaPageAnswers}
-                />
-              )}
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={activeTab}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className={activeTab === 'chapters' ? 'flex-1 min-h-0 flex flex-col' : undefined}
+                >
+                  {activeTab === 'chapters' && (
+                    <ChaptersView
+                      initialPageNumber={progress.lastMalzamaPage}
+                      malzamaAnswers={progress.malzamaAnswers}
+                      controlLinks={controlLinks}
+                      announcements={announcements}
+                      announcementsLoading={announcementsLoading}
+                      announcementsError={announcementsError}
+                      isOffline={!isOnline}
+                      isFullscreenMode={isChaptersFullscreen}
+                      onExitFullscreen={handleExitMalzamaFullscreen}
+                      onRetryAnnouncements={handleRetryAnnouncements}
+                      unreadAnnouncementsCount={unreadAnnouncementsCount}
+                      onMarkAnnouncementsSeen={handleMarkAnnouncementsSeen}
+                      onPageChanged={handleMalzamaPageChanged}
+                      onSelectMalzamaAnswer={handleSelectMalzamaAnswer}
+                      onResetMalzamaPageAnswers={handleResetMalzamaPageAnswers}
+                    />
+                  )}
 
-              {activeTab === 'labs' && (
-                <LabsView key={`lab-${labTool}`} initialTool={labTool} onSelectTool={setLabTool} />
-              )}
+                  {activeTab === 'labs' && (
+                    <Suspense
+                      fallback={
+                        <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600 dark:text-slate-300">
+                          جارٍ فتح المختبر...
+                        </div>
+                      }
+                    >
+                      <LabsView
+                        key={`lab-${labTool}`}
+                        initialTool={labTool}
+                        onSelectTool={setLabTool}
+                      />
+                    </Suspense>
+                  )}
 
-              {activeTab === 'control' && (
-                <ControlPanelView
-                  links={controlLinks}
-                  announcements={announcements}
-                  authToken={controlAuthToken}
-                  firebaseUser={firebaseUser}
-                  onAuthenticated={setControlAuthToken}
-                  onLogout={() => setControlAuthToken(null)}
-                  onLinksUpdated={(updated) => {
-                    setControlLinks(updated);
-                    saveControlLinksCache(updated);
-                  }}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </main>
+                  {activeTab === 'control' && (
+                    <Suspense
+                      fallback={
+                        <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600 dark:text-slate-300">
+                          جارٍ فتح قسم التحكم...
+                        </div>
+                      }
+                    >
+                      <ControlPanelView
+                        links={controlLinks}
+                        announcements={announcements}
+                        authToken={controlAuthToken}
+                        firebaseUser={firebaseUser}
+                        isDark={progress.theme === 'dark'}
+                        onToggleTheme={handleToggleTheme}
+                        colorTheme={progress.colorTheme}
+                        onSelectColorTheme={handleSelectColorTheme}
+                        isFullscreenMode={isMalzamaFullscreen}
+                        onToggleFullscreen={handleToggleMalzamaFullscreen}
+                        onAuthenticated={setControlAuthToken}
+                        onLogout={() => setControlAuthToken(null)}
+                        onLinksUpdated={(updated) => {
+                          setControlLinks(updated);
+                          saveControlLinksCache(updated);
+                        }}
+                      />
+                    </Suspense>
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </main>
 
-        {activeTab === 'labs' && (
-          <footer className="hidden md:block border-t glass-nav py-4 text-center text-xs text-slate-600 dark:text-slate-300">
-            ملزمة الكيمياء الثالث — المختبر التفاعلي وحل تمارين الفصل الأول ومسائل الفصل الرابع
-          </footer>
+            {activeTab === 'labs' && (
+              <footer className="hidden md:block border-t glass-nav py-4 text-center text-xs text-slate-600 dark:text-slate-300">
+                ملزمة الكيمياء الثالث — المختبر التفاعلي وحل تمارين الفصل الأول ومسائل الفصل الرابع
+              </footer>
+            )}
+          </>
         )}
 
-        <OfflineIndicator />
+        {!isChaptersFullscreen && <OfflineIndicator />}
       </div>
     </MotionConfig>
   );

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, animate, useMotionValue } from 'motion/react';
 import { CHAPTERS_DATA } from '../data/chapters';
@@ -22,14 +22,22 @@ import {
 } from '../utils/bookFlipMath';
 import { sanitizeHttpUrl, type ControlLinkSlot } from '../utils/controlLinks';
 import type { ChannelAnnouncement } from '../utils/announcements';
-import { triggerLightHaptic } from '../utils/haptics';
-import { ChannelFeedModal } from './ChannelFeedModal';
+import {
+  triggerLightHaptic,
+  triggerPageCurlLiftHaptic,
+  triggerPageCurlThresholdHaptic,
+  triggerPageTurnBoundaryHaptic,
+} from '../utils/haptics';
+const ChannelFeedModal = lazy(() =>
+  import('./ChannelFeedModal').then((mod) => ({ default: mod.ChannelFeedModal }))
+);
 import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
   Eye,
   EyeOff,
+  Minimize2,
   RefreshCw,
   RotateCcw,
   WifiOff,
@@ -45,6 +53,8 @@ interface ChaptersViewProps {
   announcementsLoading?: boolean;
   announcementsError?: string | null;
   isOffline?: boolean;
+  isFullscreenMode?: boolean;
+  onExitFullscreen?: () => void;
   onRetryAnnouncements?: () => void;
   unreadAnnouncementsCount?: number;
   onMarkAnnouncementsSeen?: () => void;
@@ -70,9 +80,19 @@ interface DragSession {
   lockedDirection: BookFlipDirection | null;
   canTurn: boolean;
   lastDx: number;
+  hasFiredThresholdHaptic: boolean;
+  hasFiredBoundaryHaptic: boolean;
 }
 
-const CYLINDER_STRIPS_COUNT = 12;
+function resolveCylinderStripsCount(): number {
+  if (typeof navigator === 'undefined') return 10;
+  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 8;
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory;
+  if (cores <= 4 || (typeof mem === 'number' && mem <= 4)) {
+    return 8;
+  }
+  return 10;
+}
 
 export const ChaptersView: React.FC<ChaptersViewProps> = ({
   initialPageNumber = MALZAMA_COVER_PAGE,
@@ -82,6 +102,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   announcementsLoading = false,
   announcementsError = null,
   isOffline = false,
+  isFullscreenMode = false,
+  onExitFullscreen,
   onRetryAnnouncements,
   unreadAnnouncementsCount = 0,
   onMarkAnnouncementsSeen,
@@ -95,12 +117,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const [activeTurn, setActiveTurn] = useState<ActiveTurnState | null>(null);
   const [isQuestionsOpen, setIsQuestionsOpen] = useState<boolean>(false);
   const [isChannelOpen, setIsChannelOpen] = useState<boolean>(false);
+  const [hasLoadedChannelModal, setHasLoadedChannelModal] = useState<boolean>(false);
   const [hideVerbatimAnswers, setHideVerbatimAnswers] = useState<boolean>(false);
   const [revealedQAIds, setRevealedQAIds] = useState<string[]>([]);
   const [loadedPages, setLoadedPages] = useState<Record<number, boolean>>({});
   const [failedPages, setFailedPages] = useState<Record<number, boolean>>({});
   const [imageRetryMap, setImageRetryMap] = useState<Record<number, number>>({});
 
+  const cylinderStripsCount = useMemo(() => resolveCylinderStripsCount(), []);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pageImgRefs = useRef<Record<number, HTMLImageElement | null>>({});
   const stripRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -109,62 +133,75 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const backSheenRefs = useRef<Array<HTMLDivElement | null>>([]);
   const backShadeRefs = useRef<Array<HTMLDivElement | null>>([]);
   const underShadowRef = useRef<HTMLDivElement | null>(null);
+  const curlRafRef = useRef<number | null>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
   const animControlsRef = useRef<{ stop: () => void } | null>(null);
   const isAnimatingTurnRef = useRef<boolean>(false);
   const turnSeqRef = useRef<number>(0);
   const pendingTargetRef = useRef<number | null>(null);
 
-  // GPU MotionValues: resistAngle drives boundary wobble; flipAngle + turnDirMotion drive the 12-strip 3D cylindrical curl
+  // GPU MotionValues: resistAngle drives boundary wobble; flipAngle + turnDirMotion drive the 3D cylindrical curl
   const resistAngle = useMotionValue<number>(0);
   const flipAngle = useMotionValue<number>(0);
   const turnDirMotion = useMotionValue<number>(1);
 
-  const applyCylindricalCurlToDom = useCallback((angleDeg: number, dir: number) => {
-    const rawT = Math.max(0, Math.min(1, angleDeg / 180));
-    // Backward return starts partially curled from right edge (0.68) so it stays framed on mobile
-    const effectiveT = dir === -1 ? rawT * 0.68 : rawT;
-    const frame = computeCylindricalPageCurl(effectiveT, CYLINDER_STRIPS_COUNT);
+  const applyCylindricalCurlToDom = useCallback(
+    (angleDeg: number, dir: number) => {
+      const rawT = Math.max(0, Math.min(1, angleDeg / 180));
+      // Backward return starts partially curled from right edge (0.68) so it stays framed on mobile
+      const effectiveT = dir === -1 ? rawT * 0.68 : rawT;
+      const frame = computeCylindricalPageCurl(effectiveT, cylinderStripsCount);
 
-    for (let i = 0; i < frame.strips.length; i++) {
-      const pose = frame.strips[i];
-      const stripEl = stripRefs.current[i];
-      if (stripEl) {
-        stripEl.style.transform = `rotateY(${pose.deltaAngleDeg.toFixed(3)}deg)`;
+      for (let i = 0; i < frame.strips.length; i++) {
+        const pose = frame.strips[i];
+        const stripEl = stripRefs.current[i];
+        if (stripEl) {
+          stripEl.style.transform = `rotateY(${pose.deltaAngleDeg.toFixed(2)}deg)`;
+        }
+        const frontSheenEl = frontSheenRefs.current[i];
+        if (frontSheenEl) {
+          frontSheenEl.style.opacity = pose.frontSheen < 0.004 ? '0' : pose.frontSheen.toFixed(3);
+        }
+        const frontShadeEl = frontShadeRefs.current[i];
+        if (frontShadeEl) {
+          frontShadeEl.style.opacity = pose.frontShade < 0.004 ? '0' : pose.frontShade.toFixed(3);
+        }
+        const backSheenEl = backSheenRefs.current[i];
+        if (backSheenEl) {
+          backSheenEl.style.opacity = pose.backSheen < 0.004 ? '0' : pose.backSheen.toFixed(3);
+        }
+        const backShadeEl = backShadeRefs.current[i];
+        if (backShadeEl) {
+          backShadeEl.style.opacity = pose.backShade < 0.004 ? '0' : pose.backShade.toFixed(3);
+        }
       }
-      const frontSheenEl = frontSheenRefs.current[i];
-      if (frontSheenEl) {
-        frontSheenEl.style.opacity = pose.frontSheen.toFixed(3);
-      }
-      const frontShadeEl = frontShadeRefs.current[i];
-      if (frontShadeEl) {
-        frontShadeEl.style.opacity = pose.frontShade.toFixed(3);
-      }
-      const backSheenEl = backSheenRefs.current[i];
-      if (backSheenEl) {
-        backSheenEl.style.opacity = pose.backSheen.toFixed(3);
-      }
-      const backShadeEl = backShadeRefs.current[i];
-      if (backShadeEl) {
-        backShadeEl.style.opacity = pose.backShade.toFixed(3);
-      }
-    }
 
-    const shadowEl = underShadowRef.current;
-    if (shadowEl) {
-      shadowEl.style.opacity = frame.underShadowOpacity.toFixed(3);
-      shadowEl.style.transform = `translateX(${frame.underShadowOffsetPct.toFixed(2)}%)`;
-    }
-  }, []);
+      const shadowEl = underShadowRef.current;
+      if (shadowEl) {
+        shadowEl.style.opacity =
+          frame.underShadowOpacity < 0.004 ? '0' : frame.underShadowOpacity.toFixed(3);
+        shadowEl.style.transform = `translate3d(${frame.underShadowOffsetPct.toFixed(2)}%, 0, 0)`;
+      }
+    },
+    [cylinderStripsCount]
+  );
 
   useEffect(() => {
     if (!activeTurn) return;
     applyCylindricalCurlToDom(flipAngle.get(), turnDirMotion.get());
-    const unsubAngle = flipAngle.on('change', (latestAngle) => {
-      applyCylindricalCurlToDom(latestAngle, turnDirMotion.get());
+    const unsubAngle = flipAngle.on('change', () => {
+      if (curlRafRef.current !== null) return;
+      curlRafRef.current = window.requestAnimationFrame(() => {
+        curlRafRef.current = null;
+        applyCylindricalCurlToDom(flipAngle.get(), turnDirMotion.get());
+      });
     });
     return () => {
       unsubAngle();
+      if (curlRafRef.current !== null) {
+        window.cancelAnimationFrame(curlRafRef.current);
+        curlRafRef.current = null;
+      }
     };
   }, [activeTurn, applyCylindricalCurlToDom, flipAngle, turnDirMotion]);
 
@@ -330,6 +367,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         setIsQuestionsOpen(false);
         return;
       }
+      if (e.key === 'Escape' && isFullscreenMode && !isChannelOpen) {
+        onExitFullscreen?.();
+        return;
+      }
       if (isQuestionsOpen || isChannelOpen || isAnimatingTurnRef.current) return;
 
       const target = e.target as HTMLElement | null;
@@ -345,7 +386,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [currentPageNum, isChannelOpen, isQuestionsOpen, runProgrammaticFlip]);
+  }, [
+    currentPageNum,
+    isChannelOpen,
+    isFullscreenMode,
+    isQuestionsOpen,
+    onExitFullscreen,
+    runProgrammaticFlip,
+  ]);
 
   // Real-time interactive 3D finger/pointer page curl
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -364,6 +412,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       lockedDirection: null,
       canTurn: false,
       lastDx: 0,
+      hasFiredThresholdHaptic: false,
+      hasFiredBoundaryHaptic: false,
     };
 
     try {
@@ -397,6 +447,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       session.canTurn = canTurn;
 
       if (canTurn) {
+        triggerPageCurlLiftHaptic();
         const frontPage = dir === 1 ? currentPageNum : target;
         const underPage = dir === 1 ? target : currentPageNum;
         const mySeq = ++turnSeqRef.current;
@@ -404,6 +455,9 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         resistAngle.set(0);
         flipAngle.set(dir === 1 ? 0 : 180);
         setActiveTurn({ turnId: mySeq, frontPage, underPage, targetPage: target, direction: dir });
+      } else if (!session.hasFiredBoundaryHaptic) {
+        session.hasFiredBoundaryHaptic = true;
+        triggerPageTurnBoundaryHaptic();
       }
     }
 
@@ -416,6 +470,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     });
 
     if (session.canTurn) {
+      if (dragResult.shouldCommit && !session.hasFiredThresholdHaptic) {
+        session.hasFiredThresholdHaptic = true;
+        triggerPageCurlThresholdHaptic();
+      }
       flipAngle.set(dragResult.angleDeg);
     } else {
       resistAngle.set(dragResult.angleDeg);
@@ -522,9 +580,9 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     : '';
 
   const renderCylindricalStripChain = (stripIndex: number): React.ReactNode => {
-    if (stripIndex >= CYLINDER_STRIPS_COUNT) return null;
+    if (stripIndex >= cylinderStripsCount) return null;
     const isFirst = stripIndex === 0;
-    const isLast = stripIndex === CYLINDER_STRIPS_COUNT - 1;
+    const isLast = stripIndex === cylinderStripsCount - 1;
     const cornerClass = isFirst
       ? 'rounded-r-xl sm:rounded-r-2xl'
       : isLast
@@ -538,7 +596,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           stripRefs.current[stripIndex] = el;
         }}
         style={{
-          width: isFirst ? `${100 / CYLINDER_STRIPS_COUNT}%` : '100%',
+          width: isFirst ? `${100 / cylinderStripsCount}%` : '100%',
           right: isFirst ? 0 : '100%',
           transformOrigin: 'right center',
           transformStyle: 'preserve-3d',
@@ -560,14 +618,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             alt=""
             aria-hidden="true"
             loading="eager"
-            decoding="sync"
+            decoding="async"
             draggable={false}
             style={{
-              width: `${CYLINDER_STRIPS_COUNT * 100}%`,
+              width: `${cylinderStripsCount * 100}%`,
               right: `-${stripIndex * 100}%`,
               maxWidth: 'none',
             }}
-            className="pointer-events-none absolute top-0 bottom-0 h-full object-contain block contrast-[1.02]"
+            className="pointer-events-none absolute top-0 bottom-0 h-full object-contain block"
           />
           <div
             ref={(el) => {
@@ -601,10 +659,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             alt=""
             aria-hidden="true"
             loading="eager"
-            decoding="sync"
+            decoding="async"
             draggable={false}
             style={{
-              width: `${CYLINDER_STRIPS_COUNT * 100}%`,
+              width: `${cylinderStripsCount * 100}%`,
               right: `-${stripIndex * 100}%`,
               maxWidth: 'none',
             }}
@@ -637,100 +695,127 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     );
   };
 
+  const pageImgMaxHeightClass = isFullscreenMode
+    ? 'max-h-[calc(100dvh-1rem)]'
+    : 'max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)]';
+
   return (
     <section
       aria-label="عارض الملزمة بملء الشاشة"
       data-testid="malzama-fullscreen-viewer"
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
-      className="malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center select-none px-0.5 sm:px-2 pt-0.5 pb-[4.2rem] md:pb-1"
+      className={`malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center select-none px-0.5 sm:px-2 ${
+        isFullscreenMode ? 'pt-1 pb-1' : 'pt-0.5 pb-[4.2rem] md:pb-1'
+      }`}
     >
-      {/* Top Bar: "أختبر معلوماتك" on Left + Fixed Chat Channel Icon & Up to 4 Control Links on Right */}
-      <div
-        dir="ltr"
-        className="pointer-events-none absolute top-2 left-2 right-2 sm:top-3 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-1.5 sm:gap-2"
-      >
+      {/* Top-Left Corner Square Exit Button (Visible ONLY in Fullscreen Mode) */}
+      {isFullscreenMode && (
         <button
           type="button"
+          dir="ltr"
+          data-testid="malzama-fullscreen-exit-btn"
+          aria-label="إلغاء ملء الشاشة وإظهار الأزرار"
+          title="إلغاء ملء الشاشة"
           onClick={() => {
             triggerLightHaptic();
-            setIsQuestionsOpen(true);
+            onExitFullscreen?.();
           }}
-          aria-label={
-            isCoverPage
-              ? 'أختبر معلوماتك — فهرس الفصول'
-              : `أختبر معلوماتك — أسئلة صفحة ${currentPageNum}`
-          }
-          data-testid="malzama-top-questions-btn"
-          className="pointer-events-auto relative min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl glass-icon-btn text-sky-700 dark:text-sky-300 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-sky-500"
+          className="fixed top-3 left-3 z-50 w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg glass-icon-btn border-2 border-slate-700/75 dark:border-slate-200/75 theme-text-accent shadow-lg flex items-center justify-center transition-transform duration-150 active:scale-[0.93] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"
         >
-          <span>أختبر معلوماتك</span>
-          {totalQuestionsForBadge > 0 && (
-            <span className="sr-only">({totalQuestionsForBadge} سؤال)</span>
-          )}
+          <Minimize2 className="w-5 h-5" />
         </button>
+      )}
 
+      {/* Top Bar: "أختبر معلوماتك" on Left + Fixed Chat Channel Icon & Up to 4 Control Links on Right */}
+      {!isFullscreenMode && (
         <div
-          data-testid="malzama-top-links"
-          className="pointer-events-auto flex items-center gap-1 sm:gap-2"
+          dir="ltr"
+          className="pointer-events-none absolute top-2 left-2 right-2 sm:top-3 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-1.5 sm:gap-2"
         >
-          {/* Fixed Channel Chat Icon (Always Visible Even With Zero Quick Links) */}
           <button
             type="button"
             onClick={() => {
               triggerLightHaptic();
-              setIsChannelOpen(true);
-              onMarkAnnouncementsSeen?.();
+              setIsQuestionsOpen(true);
             }}
-            data-testid="malzama-chat-btn"
             aria-label={
-              unreadAnnouncementsCount > 0
-                ? `قناة الإشعارات — ${unreadAnnouncementsCount} إشعار جديد`
-                : 'قناة الإشعارات'
+              isCoverPage
+                ? 'أختبر معلوماتك — فهرس الفصول'
+                : `أختبر معلوماتك — أسئلة صفحة ${currentPageNum}`
             }
-            className="min-h-[44px] h-11 min-w-[44px] sm:min-w-[48px] px-2 rounded-xl glass-icon-btn flex items-center justify-center gap-1 text-slate-800 dark:text-slate-100 transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
+            data-testid="malzama-top-questions-btn"
+            className="pointer-events-auto relative min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl glass-icon-btn theme-text-accent text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"
           >
-            <span aria-hidden="true" className="text-base sm:text-lg leading-none">
-              💬
-            </span>
-            {unreadAnnouncementsCount > 0 && (
-              <span
-                data-testid="malzama-chat-unread"
-                className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold tabular-nums flex items-center justify-center leading-none shadow-xs"
-              >
-                {unreadAnnouncementsCount}
-              </span>
+            <span>أختبر معلوماتك</span>
+            {totalQuestionsForBadge > 0 && (
+              <span className="sr-only">({totalQuestionsForBadge} سؤال)</span>
             )}
           </button>
 
-          {controlLinks.slice(0, 4).map((slot) => {
-            const safeUrl = sanitizeHttpUrl(slot.url);
-            if (!safeUrl) return null;
-            return (
-              <a
-                key={slot.id}
-                href={safeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid={`malzama-top-link-${slot.id}`}
-                aria-label={`رابط ${slot.id}`}
-                className="w-11 h-11 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-sky-500 shrink-0"
-              >
-                {slot.iconDataUrl ? (
-                  <img
-                    src={slot.iconDataUrl}
-                    alt={`أيقونة الرابط ${slot.id}`}
-                    draggable={false}
-                    className="w-full h-full object-cover rounded-[10px]"
-                  />
-                ) : (
-                  <ExternalLink className="w-4 h-4 text-sky-700 dark:text-sky-300" />
-                )}
-              </a>
-            );
-          })}
+          <div
+            data-testid="malzama-top-links"
+            className="pointer-events-auto flex items-center gap-1 sm:gap-2"
+          >
+            {/* Fixed Channel Chat Icon (Always Visible Even With Zero Quick Links) */}
+            <button
+              type="button"
+              onClick={() => {
+                triggerLightHaptic();
+                setHasLoadedChannelModal(true);
+                setIsChannelOpen(true);
+                onMarkAnnouncementsSeen?.();
+              }}
+              data-testid="malzama-chat-btn"
+              aria-label={
+                unreadAnnouncementsCount > 0
+                  ? `قناة الإشعارات — ${unreadAnnouncementsCount} إشعار جديد`
+                  : 'قناة الإشعارات'
+              }
+              className="min-h-[44px] h-11 min-w-[44px] sm:min-w-[48px] px-2 rounded-xl glass-icon-btn flex items-center justify-center gap-1 text-slate-800 dark:text-slate-100 transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] shrink-0"
+            >
+              <span aria-hidden="true" className="text-base sm:text-lg leading-none">
+                💬
+              </span>
+              {unreadAnnouncementsCount > 0 && (
+                <span
+                  data-testid="malzama-chat-unread"
+                  className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold tabular-nums flex items-center justify-center leading-none shadow-xs"
+                >
+                  {unreadAnnouncementsCount}
+                </span>
+              )}
+            </button>
+
+            {controlLinks.slice(0, 4).map((slot) => {
+              const safeUrl = sanitizeHttpUrl(slot.url);
+              if (!safeUrl) return null;
+              return (
+                <a
+                  key={slot.id}
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid={`malzama-top-link-${slot.id}`}
+                  aria-label={`رابط ${slot.id}`}
+                  className="w-11 h-11 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] shrink-0"
+                >
+                  {slot.iconDataUrl ? (
+                    <img
+                      src={slot.iconDataUrl}
+                      alt={`أيقونة الرابط ${slot.id}`}
+                      draggable={false}
+                      className="w-full h-full object-cover rounded-[10px]"
+                    />
+                  ) : (
+                    <ExternalLink className="w-4 h-4 theme-text-accent" />
+                  )}
+                </a>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Interactive Finger-Tracked 3D Book Stage — Maximized Full-Screen Size */}
       <div
@@ -775,8 +860,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   <div
                     ref={underShadowRef}
                     aria-hidden="true"
-                    style={{ opacity: 0 }}
-                    className="pointer-events-none absolute inset-y-0 -inset-x-1/2 z-10 bg-gradient-to-r from-transparent via-slate-950/60 to-transparent blur-sm"
+                    style={{
+                      opacity: 0,
+                      background:
+                        'linear-gradient(90deg, transparent 0%, rgba(2,6,23,0.12) 24%, rgba(2,6,23,0.48) 50%, rgba(2,6,23,0.12) 76%, transparent 100%)',
+                    }}
+                    className="pointer-events-none absolute inset-y-0 -inset-x-1/2 z-10"
                   />
                 )}
                 {!isUnderlyingLoaded && !isUnderlyingFailed && (
@@ -837,14 +926,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                       alt={isVisible ? pageAlt : ''}
                       aria-hidden={isVisible && !isFailed ? undefined : true}
                       loading="eager"
-                      decoding="sync"
+                      decoding="async"
                       draggable={false}
                       onLoad={() => markPageLoaded(pg)}
                       onError={() => markPageFailed(pg)}
                       className={
                         isVisible && !isFailed
-                          ? 'pointer-events-none relative z-[2] max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block contrast-[1.02]'
-                          : 'pointer-events-none absolute inset-0 z-0 max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] w-full h-full object-contain opacity-0'
+                          ? `pointer-events-none relative z-[2] ${pageImgMaxHeightClass} max-w-full w-auto h-auto object-contain block contrast-[1.02]`
+                          : `pointer-events-none absolute inset-0 z-0 ${pageImgMaxHeightClass} w-full h-full object-contain opacity-0`
                       }
                     />
                   );
@@ -853,7 +942,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             </motion.div>
           </div>
 
-          {/* 12-Strip 3D Cylindrical Edge-Roll Turning Page Sheet with Specular Sheen */}
+          {/* Segmented 3D Cylindrical Edge-Roll Turning Page Sheet with Specular Sheen */}
           {activeTurn && (
             <div
               key={activeTurn.turnId}
@@ -871,9 +960,9 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   alt=""
                   aria-hidden="true"
                   loading="eager"
-                  decoding="sync"
+                  decoding="async"
                   draggable={false}
-                  className="invisible pointer-events-none max-h-[calc(100dvh-10.5rem)] md:max-h-[calc(100dvh-5.1rem)] max-w-full w-auto h-auto object-contain block"
+                  className={`invisible pointer-events-none ${pageImgMaxHeightClass} max-w-full w-auto h-auto object-contain block`}
                 />
                 <div
                   style={{ transformStyle: 'preserve-3d' }}
@@ -887,45 +976,47 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         </div>
       </div>
 
-      {/* Compact Translucent Page Counter Overlay (Bottom Edge, Zero Clutter) */}
-      <div className="absolute bottom-[4.45rem] md:bottom-2.5 left-1/2 -translate-x-1/2 z-20 min-h-[44px] flex items-center gap-1.5 px-3 py-1 rounded-xl glass-nav border">
-        <label htmlFor="malzama-quick-page" className="sr-only">
-          الانتقال السريع إلى صفحة
-        </label>
-        <select
-          id="malzama-quick-page"
-          aria-label="الانتقال السريع إلى صفحة"
-          value={currentPageNum}
-          onChange={(e) => runProgrammaticFlip(Number(e.target.value))}
-          className="min-h-[40px] bg-transparent text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
-        >
-          <option value={1} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-            ص 1 · الغلاف
-          </option>
-          {MALZAMA_CHAPTER_RANGES.map((range) => {
-            const ch = CHAPTERS_DATA.find((c) => c.id === range.chapterId);
-            return (
-              <optgroup
-                key={range.chapterId}
-                label={`الفصل ${range.chapterId}: ${ch?.shortTitle ?? ''}`}
-                className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-              >
-                {Array.from(
-                  { length: range.endPage - range.startPage + 1 },
-                  (_, idx) => range.startPage + idx
-                ).map((pg) => (
-                  <option key={pg} value={pg}>
-                    ص {pg} — الفصل {range.chapterId}
-                  </option>
-                ))}
-              </optgroup>
-            );
-          })}
-        </select>
-        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-          / {MALZAMA_LAST_PAGE}
-        </span>
-      </div>
+      {/* Compact Translucent Page Counter Overlay (Bottom Edge, Hidden in Fullscreen Mode) */}
+      {!isFullscreenMode && (
+        <div className="absolute bottom-[4.45rem] md:bottom-2.5 left-1/2 -translate-x-1/2 z-20 min-h-[44px] flex items-center gap-1.5 px-3 py-1 rounded-xl glass-nav border">
+          <label htmlFor="malzama-quick-page" className="sr-only">
+            الانتقال السريع إلى صفحة
+          </label>
+          <select
+            id="malzama-quick-page"
+            aria-label="الانتقال السريع إلى صفحة"
+            value={currentPageNum}
+            onChange={(e) => runProgrammaticFlip(Number(e.target.value))}
+            className="min-h-[40px] bg-transparent text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
+          >
+            <option value={1} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+              ص 1 · الغلاف
+            </option>
+            {MALZAMA_CHAPTER_RANGES.map((range) => {
+              const ch = CHAPTERS_DATA.find((c) => c.id === range.chapterId);
+              return (
+                <optgroup
+                  key={range.chapterId}
+                  label={`الفصل ${range.chapterId}: ${ch?.shortTitle ?? ''}`}
+                  className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                >
+                  {Array.from(
+                    { length: range.endPage - range.startPage + 1 },
+                    (_, idx) => range.startPage + idx
+                  ).map((pg) => (
+                    <option key={pg} value={pg}>
+                      ص {pg} — الفصل {range.chapterId}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
+          </select>
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+            / {MALZAMA_LAST_PAGE}
+          </span>
+        </div>
+      )}
 
       {/* Questions Glass Modal (Triggered by the Top Questions Icon) */}
       {typeof document !== 'undefined' &&
@@ -1209,18 +1300,22 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           </AnimatePresence>,
           document.body
         )}
-      <ChannelFeedModal
-        isOpen={isChannelOpen}
-        announcements={announcements}
-        isLoading={announcementsLoading}
-        errorMessage={announcementsError}
-        isOffline={isOffline}
-        onRetry={onRetryAnnouncements}
-        onClose={() => {
-          setIsChannelOpen(false);
-          onMarkAnnouncementsSeen?.();
-        }}
-      />
+      {hasLoadedChannelModal && (
+        <Suspense fallback={null}>
+          <ChannelFeedModal
+            isOpen={isChannelOpen}
+            announcements={announcements}
+            isLoading={announcementsLoading}
+            errorMessage={announcementsError}
+            isOffline={isOffline}
+            onRetry={onRetryAnnouncements}
+            onClose={() => {
+              setIsChannelOpen(false);
+              onMarkAnnouncementsSeen?.();
+            }}
+          />
+        </Suspense>
+      )}
     </section>
   );
 };
