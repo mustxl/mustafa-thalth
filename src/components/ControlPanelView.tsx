@@ -332,9 +332,15 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setLoginError(data.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+      const data = (await res.json().catch(() => null)) as { token?: string; error?: string } | null;
+      if (!res.ok || !data?.token) {
+        if (data?.error) {
+          setLoginError(data.error);
+        } else if (res.status >= 500 || !data) {
+          setLoginError(`تعذر الاتصال بخدمة التحقق على الخادم (رمز ${res.status}). يرجى المحاولة لاحقاً.`);
+        } else {
+          setLoginError('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+        }
         return;
       }
       setPassword('');
