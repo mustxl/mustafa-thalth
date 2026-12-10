@@ -281,7 +281,10 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       try {
         const res = await fetch('/api/control/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
           body: JSON.stringify({
             action: 'verify-admin-email',
             email: firebaseUser.email,

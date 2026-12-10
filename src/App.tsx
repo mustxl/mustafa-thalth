@@ -24,6 +24,7 @@ import {
 import {
   captureAccessCodeFromUrl,
   getOrCreateDeviceId,
+  setPendingSessionCode,
 } from './utils/accessCodes';
 import {
   loadProgressFromStorage,
@@ -112,6 +113,8 @@ export default function App() {
         setIsMalzamaFullscreen(false);
         setAccessState('idle');
         setAccessErrorMessage(null);
+        setPendingSessionCode(null);
+        setPendingAccessCode(captureAccessCodeFromUrl());
       }
     });
     return () => {
@@ -132,6 +135,7 @@ export default function App() {
         if (result.ok) {
           setAccessState('granted');
           setAccessErrorMessage(null);
+          setPendingAccessCode(null);
           if (typeof window !== 'undefined' && window.location.search.includes('code=')) {
             try {
               const cleanUrl = new URL(window.location.href);
@@ -160,10 +164,15 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !firebaseUser || accessState !== 'granted') return;
-    const unsubLinks = subscribeToControlLinks((cloudLinks) => {
-      setControlLinks(cloudLinks);
-      saveControlLinksCache(cloudLinks);
-    });
+    const unsubLinks = subscribeToControlLinks(
+      (cloudLinks) => {
+        setControlLinks(cloudLinks);
+        saveControlLinksCache(cloudLinks);
+      },
+      () => {
+        // Keep cached control links on transient Firestore listener error
+      }
+    );
     return () => {
       unsubLinks();
     };

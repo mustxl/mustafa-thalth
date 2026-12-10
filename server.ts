@@ -8,12 +8,14 @@ import { answerFromLocalCurriculum } from './src/utils/studyProgress';
 import {
   checkChatRateLimit,
   clearLoginAttempts,
+  extractBearerToken,
   extractClientIp,
   isLoginRateLimited,
   issueControlSessionToken,
   recordFailedLoginAttempt,
   verifyControlAdminEmail,
   verifyControlPassword,
+  verifyControlSessionToken,
 } from './src/server/controlAuth';
 
 dotenv.config();
@@ -76,6 +78,13 @@ async function startServer() {
     const email = typeof req.body?.email === 'string' ? req.body.email : '';
 
     if (action === 'verify-admin-email') {
+      const sessionToken = extractBearerToken(req.headers.authorization);
+      if (!verifyControlSessionToken(sessionToken)) {
+        return res.status(401).json({
+          authorized: false,
+          error: 'جلسة المشرف غير صالحة أو منتهية. يرجى تسجيل الدخول مجدداً.',
+        });
+      }
       const authorized = await verifyControlAdminEmail(email);
       if (!authorized) {
         recordFailedLoginAttempt(ip);
@@ -116,7 +125,7 @@ async function startServer() {
     }
 
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
     const { message, history = [], mode = 'explain', thinkingMode = false } = req.body ?? {};
     if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
       return res.status(400).json({ error: 'يرجى كتابة سؤال كيميائي واضح قبل الإرسال.' });
@@ -164,15 +173,23 @@ async function startServer() {
         },
       });
 
+      const supportsThinkingLevel = /^gemini-[34]/i.test(modelName);
+      const chatConfig: {
+        systemInstruction: string;
+        thinkingConfig?: { thinkingLevel: ThinkingLevel };
+      } = {
+        systemInstruction,
+      };
+      if (supportsThinkingLevel) {
+        chatConfig.thinkingConfig = {
+          thinkingLevel,
+        };
+      }
+
       const chat = ai.chats.create({
         model: modelName,
         history: formattedHistory,
-        config: {
-          systemInstruction,
-          thinkingConfig: {
-            thinkingLevel,
-          },
-        },
+        config: chatConfig,
       });
 
       const response = await chat.sendMessage({

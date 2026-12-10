@@ -99,14 +99,15 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const handleVerifySignedIn = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    if (!hasReadyValidCode) {
+    if (localCodeInput.trim().length > 0 && !hasReadyValidCode) {
       setAuthError('يرجى إدخال رمز تفعيل صحيح قبل المتابعة.');
       return;
     }
     triggerLightHaptic();
-    setPendingSessionCode(normalizedCode);
-    onPendingCodeChange?.(normalizedCode);
-    onVerifyWithCode?.(normalizedCode);
+    const nextCode = hasReadyValidCode ? normalizedCode : null;
+    setPendingSessionCode(nextCode);
+    onPendingCodeChange?.(nextCode);
+    onVerifyWithCode?.(nextCode);
   };
 
   const handleSignOutClick = async () => {

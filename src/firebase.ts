@@ -204,7 +204,7 @@ export function subscribeToAnnouncements(
   onError?: (err: Error) => void
 ): () => void {
   const path = 'announcements';
-  const q = query(collection(db, path), where('visibility', '==', 'public'));
+  const q = query(collection(db, path), where('visibility', '==', 'public'), limit(100));
 
   return onSnapshot(
     q,
@@ -477,8 +477,18 @@ export async function verifyAndBindStudentAccess(
   candidateCodeInput: string | null,
   deviceId: string
 ): Promise<StudentAccessVerificationResult> {
-  if (isAdminEmail(user.email) && user.emailVerified) {
-    return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
+  if (user.emailVerified) {
+    if (isAdminEmail(user.email)) {
+      return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
+    }
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+      if (adminSnap.exists()) {
+        return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
+      }
+    } catch {
+      // Non-admin users or offline errors fall through to standard student code check
+    }
   }
 
   const trimmedInput = candidateCodeInput?.trim() ?? '';

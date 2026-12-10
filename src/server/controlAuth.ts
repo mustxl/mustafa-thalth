@@ -93,6 +93,47 @@ export function issueControlSessionToken(): string {
   return `${payload}.${sig}`;
 }
 
+export function extractBearerToken(authHeader: string | string[] | undefined): string | null {
+  const raw = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (typeof raw !== 'string') return null;
+  const match = raw.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/);
+  return match?.[1] ?? null;
+}
+
+export function verifyControlSessionToken(token: string | null): boolean {
+  if (!token) return false;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx >= token.length - 1) return false;
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!payload || !sig) return false;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      role?: unknown;
+      exp?: unknown;
+    };
+    return (
+      parsed.role === 'control_admin' &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function extractClientIp(
   reqIp: string | undefined,
   forwardedForHeader: string | string[] | undefined,

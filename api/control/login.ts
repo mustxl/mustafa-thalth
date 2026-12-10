@@ -29,9 +29,16 @@ function getValidEnvOverride(raw: string | undefined, requireEmail = false): str
   return val;
 }
 
+const CONFIGURED_SESSION_SECRET = getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false);
+const HAS_CONFIGURED_SESSION_SECRET = Boolean(CONFIGURED_SESSION_SECRET);
 const SESSION_SIGNING_SECRET =
-  getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false) ||
-  crypto.randomBytes(32).toString('hex');
+  CONFIGURED_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_SESSION_SECRET) {
+  console.warn(
+    '[api/control/login] CONTROL_SESSION_SECRET is not set in production; using ephemeral runtime signing key.'
+  );
+}
 
 const loginAttempts = new Map<string, { failures: number; resetAt: number }>();
 
@@ -77,17 +84,82 @@ function issueControlSessionToken(): string {
   return `${payload}.${sig}`;
 }
 
+function extractBearerToken(authHeader: string | string[] | undefined): string | null {
+  const raw = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (typeof raw !== 'string') return null;
+  const match = raw.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/);
+  return match?.[1] ?? null;
+}
+
+function verifyControlSessionToken(token: string | null): boolean {
+  if (!token) return false;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx >= token.length - 1) return false;
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!payload || !sig) return false;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  const hmacMatches =
+    sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf);
+
+  if (!hmacMatches) {
+    if (HAS_CONFIGURED_SESSION_SECRET) {
+      return false;
+    }
+    if (sig.length !== expectedSig.length) {
+      return false;
+    }
+    console.warn(
+      '[api/control/login] Ephemeral session secret mismatch across serverless instances; set CONTROL_SESSION_SECRET in Vercel env vars.'
+    );
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      role?: unknown;
+      iat?: unknown;
+      exp?: unknown;
+    };
+    const now = Date.now();
+    return (
+      parsed.role === 'control_admin' &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > now &&
+      typeof parsed.iat === 'number' &&
+      parsed.iat <= now + 60_000
+    );
+  } catch {
+    return false;
+  }
+}
+
+function firstForwardedIp(header: string | string[] | undefined): string | null {
+  if (typeof header === 'string' && header.trim()) {
+    return header.split(',')[0]?.trim() || null;
+  }
+  if (Array.isArray(header) && header[0]) {
+    return header[0].split(',')[0]?.trim() || null;
+  }
+  return null;
+}
+
 function extractClientIp(
-  forwardedForHeader: string | string[] | undefined,
+  headers: Record<string, string | string[] | undefined>,
   remoteAddress: string | undefined
 ): string {
-  if (typeof forwardedForHeader === 'string' && forwardedForHeader.trim()) {
-    return forwardedForHeader.split(',')[0]?.trim() || 'unknown';
-  }
-  if (Array.isArray(forwardedForHeader) && forwardedForHeader[0]) {
-    return forwardedForHeader[0].split(',')[0]?.trim() || 'unknown';
-  }
-  return remoteAddress || 'unknown';
+  return (
+    firstForwardedIp(headers['x-vercel-forwarded-for']) ||
+    firstForwardedIp(headers['x-forwarded-for']) ||
+    remoteAddress ||
+    'unknown'
+  );
 }
 
 interface VercelReq {
@@ -108,68 +180,89 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
-  const ip = extractClientIp(req.headers['x-forwarded-for'], req.socket?.remoteAddress);
-  const now = Date.now();
-  const record = loginAttempts.get(ip);
-  if (record && record.resetAt > now && record.failures >= LOGIN_MAX_FAILURES) {
-    res.status(429).json({
-      error: 'تم تجاوز عدد المحاولات المسموح به. يرجى المحاولة لاحقاً.',
-    });
-    return;
-  }
-
-  let bodyObj: { action?: unknown; email?: unknown; password?: unknown } = {};
-  if (typeof req.body === 'string') {
-    try {
-      bodyObj = JSON.parse(req.body) as { action?: unknown; email?: unknown; password?: unknown };
-    } catch {
-      bodyObj = {};
+  try {
+    const ip = extractClientIp(req.headers, req.socket?.remoteAddress);
+    const now = Date.now();
+    const record = loginAttempts.get(ip);
+    if (record && record.resetAt > now && record.failures >= LOGIN_MAX_FAILURES) {
+      res.status(429).json({
+        error: 'تم تجاوز عدد المحاولات المسموح به. يرجى المحاولة لاحقاً.',
+      });
+      return;
     }
-  } else if (req.body && typeof req.body === 'object') {
-    bodyObj = req.body;
-  }
 
-  const action = typeof bodyObj.action === 'string' ? bodyObj.action : 'login';
-  const email = typeof bodyObj.email === 'string' ? bodyObj.email : '';
+    let bodyObj: { action?: unknown; email?: unknown; password?: unknown } = {};
+    if (typeof req.body === 'string') {
+      if (req.body.length > 131072) {
+        res.status(413).json({ error: 'حجم الطلب كبير جداً.' });
+        return;
+      }
+      try {
+        bodyObj = JSON.parse(req.body) as { action?: unknown; email?: unknown; password?: unknown };
+      } catch {
+        bodyObj = {};
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      bodyObj = req.body;
+    }
 
-  if (action === 'verify-admin-email') {
-    const authorized = await verifyControlAdminEmail(email);
-    if (!authorized) {
+    const action = typeof bodyObj.action === 'string' ? bodyObj.action : 'login';
+    const email = typeof bodyObj.email === 'string' ? bodyObj.email : '';
+
+    if (action === 'verify-admin-email') {
+      const sessionToken = extractBearerToken(req.headers['authorization']);
+      if (!verifyControlSessionToken(sessionToken)) {
+        res.status(401).json({
+          authorized: false,
+          error: 'جلسة المشرف غير صالحة أو منتهية. يرجى تسجيل الدخول مجدداً.',
+        });
+        return;
+      }
+
+      const authorized = await verifyControlAdminEmail(email);
+      if (!authorized) {
+        loginAttempts.set(
+          ip,
+          record && record.resetAt > now
+            ? { failures: record.failures + 1, resetAt: record.resetAt }
+            : { failures: 1, resetAt: now + LOGIN_WINDOW_MS }
+        );
+        res.status(403).json({
+          authorized: false,
+          error: 'هذا البريد الإلكتروني غير مخوّل للدخول إلى قسم التحكم.',
+        });
+        return;
+      }
+      res.status(200).json({ authorized: true });
+      return;
+    }
+
+    const password = typeof bodyObj.password === 'string' ? bodyObj.password : '';
+    const [emailOk, passwordOk] = await Promise.all([
+      verifyControlAdminEmail(email),
+      verifyControlPassword(password),
+    ]);
+
+    if (!emailOk || !passwordOk) {
       loginAttempts.set(
         ip,
         record && record.resetAt > now
           ? { failures: record.failures + 1, resetAt: record.resetAt }
           : { failures: 1, resetAt: now + LOGIN_WINDOW_MS }
       );
-      res.status(403).json({
-        authorized: false,
-        error: 'هذا البريد الإلكتروني غير مخوّل للدخول إلى قسم التحكم.',
+      res.status(401).json({
+        error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
       });
       return;
     }
-    res.status(200).json({ authorized: true });
-    return;
-  }
 
-  const password = typeof bodyObj.password === 'string' ? bodyObj.password : '';
-  const [emailOk, passwordOk] = await Promise.all([
-    verifyControlAdminEmail(email),
-    verifyControlPassword(password),
-  ]);
-
-  if (!emailOk || !passwordOk) {
-    loginAttempts.set(
-      ip,
-      record && record.resetAt > now
-        ? { failures: record.failures + 1, resetAt: record.resetAt }
-        : { failures: 1, resetAt: now + LOGIN_WINDOW_MS }
-    );
-    res.status(401).json({
-      error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+    loginAttempts.delete(ip);
+    res.status(200).json({ token: issueControlSessionToken() });
+  } catch (error) {
+    const errName = error instanceof Error ? error.name : 'UnknownError';
+    console.error(`[api/control/login] Unexpected error (${errName})`);
+    res.status(500).json({
+      error: 'حدث خطأ غير متوقع أثناء التحقق. يرجى المحاولة لاحقاً.',
     });
-    return;
   }
-
-  loginAttempts.delete(ip);
-  res.status(200).json({ token: issueControlSessionToken() });
 }
