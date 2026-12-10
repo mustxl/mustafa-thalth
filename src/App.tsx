@@ -15,10 +15,16 @@ const ControlPanelView = lazy(() =>
 );
 import type { User } from 'firebase/auth';
 import {
+  signOutUser,
   subscribeToAnnouncements,
   subscribeToAuth,
   subscribeToControlLinks,
+  verifyAndBindStudentAccess,
 } from './firebase';
+import {
+  captureAccessCodeFromUrl,
+  getOrCreateDeviceId,
+} from './utils/accessCodes';
 import {
   loadProgressFromStorage,
   saveProgressToStorage,
@@ -89,6 +95,13 @@ export default function App() {
   const [controlAuthToken, setControlAuthToken] = useState<string | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
+  const [pendingAccessCode, setPendingAccessCode] = useState<string | null>(() =>
+    captureAccessCodeFromUrl()
+  );
+  const [accessState, setAccessState] = useState<'idle' | 'checking' | 'granted' | 'denied'>('idle');
+  const [accessErrorMessage, setAccessErrorMessage] = useState<string | null>(null);
+  const [accessVerifyNonce, setAccessVerifyNonce] = useState<number>(0);
 
   useEffect(() => {
     const unsubAuth = subscribeToAuth((user) => {
@@ -97,6 +110,8 @@ export default function App() {
       if (!user) {
         setControlAuthToken(null);
         setIsMalzamaFullscreen(false);
+        setAccessState('idle');
+        setAccessErrorMessage(null);
       }
     });
     return () => {
@@ -106,6 +121,45 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
+    let cancelled = false;
+    setAccessState('checking');
+    setAccessErrorMessage(null);
+
+    const runVerification = async () => {
+      try {
+        const result = await verifyAndBindStudentAccess(firebaseUser, pendingAccessCode, deviceId);
+        if (cancelled) return;
+        if (result.ok) {
+          setAccessState('granted');
+          setAccessErrorMessage(null);
+          if (typeof window !== 'undefined' && window.location.search.includes('code=')) {
+            try {
+              const cleanUrl = new URL(window.location.href);
+              cleanUrl.searchParams.delete('code');
+              window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+            } catch {
+              // Ignore history API restrictions
+            }
+          }
+        } else {
+          setAccessState('denied');
+          setAccessErrorMessage(result.message);
+        }
+      } catch {
+        if (cancelled) return;
+        setAccessState('denied');
+        setAccessErrorMessage('تعذر التحقق من رمز التفعيل حالياً. تحقق من الاتصال بالإنترنت وحاول مجدداً.');
+      }
+    };
+
+    void runVerification();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, deviceId, accessVerifyNonce]);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || accessState !== 'granted') return;
     const unsubLinks = subscribeToControlLinks((cloudLinks) => {
       setControlLinks(cloudLinks);
       saveControlLinksCache(cloudLinks);
@@ -113,10 +167,10 @@ export default function App() {
     return () => {
       unsubLinks();
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, firebaseUser, accessState]);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !firebaseUser || accessState !== 'granted') return;
     const unsubAnnouncements = subscribeToAnnouncements(
       (cloudAnnouncements) => {
         setAnnouncements(cloudAnnouncements);
@@ -132,7 +186,7 @@ export default function App() {
     return () => {
       unsubAnnouncements();
     };
-  }, [announcementsRetryNonce, authReady, firebaseUser]);
+  }, [announcementsRetryNonce, authReady, firebaseUser, accessState]);
 
   const unreadAnnouncementsCount = countUnreadAnnouncements(
     announcements,
@@ -228,7 +282,7 @@ export default function App() {
     setProgress((prev) => resetMalzamaPageAnswers(prev, questionIds));
   };
 
-  const isAuthenticated = authReady && Boolean(firebaseUser);
+  const isAuthenticated = authReady && Boolean(firebaseUser) && accessState === 'granted';
   const isChaptersFullscreen = isAuthenticated && isMalzamaFullscreen && activeTab === 'chapters';
   const ambientMesh = AMBIENT_MESH_STYLES[progress.colorTheme] ?? AMBIENT_MESH_STYLES.sky;
 
@@ -255,19 +309,32 @@ export default function App() {
           />
         </div>
 
-        {!authReady ? (
+        {!authReady || (Boolean(firebaseUser) && accessState === 'checking') ? (
           <main className="flex-1 min-h-dvh flex items-center justify-center px-4">
             <div className="glass-panel rounded-2xl px-6 py-5 text-center space-y-2 max-w-xs w-full">
               <p className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                 ملزمة الكيمياء للصف الثالث المتوسط
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                جارٍ التحقق من الجلسة...
+                {firebaseUser ? 'جارٍ التحقق من رمز التفعيل والجهاز...' : 'جارٍ التحقق من الجلسة...'}
               </p>
             </div>
           </main>
-        ) : !firebaseUser ? (
-          <AuthGateView />
+        ) : !firebaseUser || accessState !== 'granted' ? (
+          <AuthGateView
+            pendingCode={pendingAccessCode}
+            onPendingCodeChange={setPendingAccessCode}
+            signedInUser={firebaseUser}
+            accessErrorMessage={accessErrorMessage}
+            isVerifyingAccess={accessState === 'checking'}
+            onVerifyWithCode={(overrideCode) => {
+              if (overrideCode !== undefined) {
+                setPendingAccessCode(overrideCode);
+              }
+              setAccessVerifyNonce((n) => n + 1);
+            }}
+            onSignOutUser={signOutUser}
+          />
         ) : (
           <>
             {!isChaptersFullscreen && (

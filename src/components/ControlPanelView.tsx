@@ -4,9 +4,11 @@ import {
   Check,
   CheckCircle2,
   Cloud,
+  Copy,
   Eye,
   EyeOff,
   ImagePlus,
+  KeyRound,
   Link2,
   Lock,
   LogOut,
@@ -16,24 +18,32 @@ import {
   Minimize2,
   Moon,
   Palette,
+  RefreshCw,
+  RotateCcw,
   Save,
   Send,
   ShieldCheck,
+  Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
 import {
+  createAccessCodeInFirestore,
+  deleteAccessCodeFromFirestore,
   deleteAnnouncementFromFirestore,
   formatStudentAuthError,
   publishAnnouncementToFirestore,
+  resetAccessCodeInFirestore,
   saveControlLinksToFirestore,
   signInControlAdmin,
   signInWithAppleUser,
   signInWithGoogleUser,
   signOutControlAdmin,
   signOutUser,
+  subscribeToAccessCodes,
 } from '../firebase';
 import {
   CONTROL_SLOTS_COUNT,
@@ -47,6 +57,12 @@ import {
   sanitizeAnnouncementMessage,
   type ChannelAnnouncement,
 } from '../utils/announcements';
+import {
+  buildStudentInviteLink,
+  generateRandomAccessCode,
+  normalizeAccessCode,
+  type AccessCodeRecord,
+} from '../utils/accessCodes';
 import type { ColorThemeId } from '../utils/studyProgress';
 import { triggerLightHaptic } from '../utils/haptics';
 
@@ -216,6 +232,16 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
   const [announcementError, setAnnouncementError] = useState<string | null>(null);
   const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | null>(null);
 
+  // Student Access Codes & Device Lock Management State
+  const [accessCodes, setAccessCodes] = useState<AccessCodeRecord[]>([]);
+  const [accessCodesLoading, setAccessCodesLoading] = useState(false);
+  const [newCodeInput, setNewCodeInput] = useState('');
+  const [isSavingCode, setIsSavingCode] = useState(false);
+  const [codeActionMessage, setCodeActionMessage] = useState<string | null>(null);
+  const [codeActionError, setCodeActionError] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [busyCodeId, setBusyCodeId] = useState<string | null>(null);
+
   useEffect(() => {
     setDraftLinks(sanitizeControlSlots(links));
   }, [links]);
@@ -223,6 +249,26 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
   useEffect(() => {
     setAvatarFailed(false);
   }, [firebaseUser?.uid, firebaseUser?.photoURL]);
+
+  useEffect(() => {
+    if (!authToken || !firebaseUser || !isGoogleAdminVerified) {
+      setAccessCodes([]);
+      setAccessCodesLoading(false);
+      return;
+    }
+    setAccessCodesLoading(true);
+    const unsub = subscribeToAccessCodes(
+      (items) => {
+        setAccessCodes(items);
+        setAccessCodesLoading(false);
+      },
+      (err) => {
+        setAccessCodesLoading(false);
+        setCodeActionError(formatFirebaseErrorMessage(err));
+      }
+    );
+    return () => unsub();
+  }, [authToken, firebaseUser, isGoogleAdminVerified]);
 
   // Verify admin cloud privileges ONLY when Admin Panel is unlocked (authToken present)
   useEffect(() => {
@@ -495,6 +541,106 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       setAnnouncementError(formatFirebaseErrorMessage(err));
     } finally {
       setDeletingAnnouncementId(null);
+    }
+  };
+
+  const handleGenerateRandomCode = () => {
+    triggerLightHaptic();
+    setCodeActionError(null);
+    setCodeActionMessage(null);
+    setNewCodeInput(generateRandomAccessCode());
+  };
+
+  const handleCreateAccessCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authToken || !firebaseUser) return;
+    setCodeActionError(null);
+    setCodeActionMessage(null);
+
+    const candidate = newCodeInput.trim() ? newCodeInput.trim() : generateRandomAccessCode();
+    setIsSavingCode(true);
+    try {
+      const created = await createAccessCodeInFirestore(candidate);
+      setNewCodeInput('');
+      triggerLightHaptic();
+      setCodeActionMessage(`تم توليد وحفظ الكود ${created.code} بنجاح وهو جاهز للنسخ والإرسال.`);
+    } catch (err) {
+      setCodeActionError(
+        err instanceof Error && !err.message.startsWith('{')
+          ? err.message
+          : formatFirebaseErrorMessage(err)
+      );
+    } finally {
+      setIsSavingCode(false);
+    }
+  };
+
+  const handleCopyInviteLink = async (code: string) => {
+    const link = buildStudentInviteLink(code);
+    triggerLightHaptic();
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(link);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const area = document.createElement('textarea');
+        area.value = link;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.focus();
+        area.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(area);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedCode(code);
+      window.setTimeout(() => {
+        setCopiedCode((prev) => (prev === code ? null : prev));
+      }, 2000);
+    } else {
+      setCodeActionError(`تعذر النسخ التلقائي. يمكنك نسخ الرابط يدوياً: ${link}`);
+    }
+  };
+
+  const handleResetAccessCode = async (item: AccessCodeRecord) => {
+    if (!authToken || !firebaseUser) return;
+    setCodeActionError(null);
+    setCodeActionMessage(null);
+    setBusyCodeId(item.code);
+    triggerLightHaptic();
+    try {
+      await resetAccessCodeInFirestore(item.code, item.uid);
+      setCodeActionMessage(`تمت إعادة تعيين الكود ${item.code} ويمكن استخدامه الآن على جهاز جديد.`);
+    } catch (err) {
+      setCodeActionError(formatFirebaseErrorMessage(err));
+    } finally {
+      setBusyCodeId(null);
+    }
+  };
+
+  const handleDeleteAccessCode = async (item: AccessCodeRecord) => {
+    if (!authToken || !firebaseUser) return;
+    setCodeActionError(null);
+    setCodeActionMessage(null);
+    setBusyCodeId(item.code);
+    triggerLightHaptic();
+    try {
+      await deleteAccessCodeFromFirestore(item.code, item.uid);
+      setCodeActionMessage(`تم حذف الكود ${item.code} نهائياً.`);
+    } catch (err) {
+      setCodeActionError(formatFirebaseErrorMessage(err));
+    } finally {
+      setBusyCodeId(null);
     }
   };
 
@@ -1247,6 +1393,224 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                 </div>
               </div>
             )}
+          </section>
+
+          {/* Student Access Codes & Single-Device Binding Manager */}
+          <section
+            aria-label="توليد وإدارة أكواد روابط الطلاب"
+            data-testid="control-access-codes-section"
+            className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl theme-badge-soft flex items-center justify-center shrink-0">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                  توليد وإدارة أكواد روابط الطلاب
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                  ولّد كود تفعيل لكل طالب يربط الرابط بحساب Google واحد وجهاز واحد فقط لمنع مشاركة الملزمة.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateAccessCode} className="space-y-3">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="control-new-code-input"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-300"
+                >
+                  رمز الكود
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="control-new-code-input"
+                    data-testid="control-new-code-input"
+                    type="text"
+                    dir="ltr"
+                    maxLength={64}
+                    value={newCodeInput}
+                    onChange={(e) => {
+                      setNewCodeInput(normalizeAccessCode(e.target.value));
+                      setCodeActionError(null);
+                      setCodeActionMessage(null);
+                    }}
+                    placeholder="CHEM3-XXXXXX"
+                    className="flex-1 min-h-[46px] px-3.5 rounded-xl glass-subtle border font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="control-generate-random-code-btn"
+                    onClick={handleGenerateRandomCode}
+                    className="min-h-[46px] px-4 rounded-xl glass-icon-btn text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-[0.98]"
+                  >
+                    <Sparkles className="w-4 h-4 theme-text-accent" />
+                    <span>توليد رمز عشوائي</span>
+                  </button>
+                </div>
+              </div>
+
+              {codeActionError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-red-50/90 dark:bg-red-950/50 border border-red-300 dark:border-red-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-red-800 dark:text-red-200"
+                >
+                  {codeActionError}
+                </div>
+              )}
+
+              {codeActionMessage && (
+                <div
+                  role="status"
+                  className="rounded-xl bg-emerald-50/90 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{codeActionMessage}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSavingCode}
+                data-testid="control-save-code-btn"
+                className="w-full sm:w-auto min-h-[46px] px-7 rounded-xl theme-btn-primary disabled:opacity-60 text-sm font-bold shadow-sm transition-colors flex items-center justify-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                <span>{isSavingCode ? 'جارٍ التوليد والحفظ...' : 'توليد وحفظ الكود'}</span>
+              </button>
+            </form>
+
+            <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  الأكواد المولدة ({accessCodes.length})
+                </h3>
+                {accessCodesLoading && (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    جارٍ التحميل...
+                  </span>
+                )}
+              </div>
+
+              {!accessCodesLoading && accessCodes.length === 0 ? (
+                <div className="rounded-xl glass-subtle p-4 text-center text-xs text-slate-600 dark:text-slate-400">
+                  لا توجد أكواد مولدة بعد. اضغط «توليد وحفظ الكود» لإنشاء أول رابط طالب.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[28rem] overflow-y-auto">
+                  {accessCodes.map((item) => {
+                    const isUsed = item.status === 'active';
+                    const isBusy = busyCodeId === item.code;
+                    const isCopied = copiedCode === item.code;
+                    return (
+                      <div
+                        key={item.code}
+                        data-testid={`access-code-row-${item.code}`}
+                        className="rounded-xl glass-subtle p-3.5 sm:p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                            <span
+                              dir="ltr"
+                              className="font-mono text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 tracking-wide"
+                            >
+                              {item.code}
+                            </span>
+                            <span
+                              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
+                                isUsed
+                                  ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-400/40'
+                                  : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-400/40'
+                              }`}
+                            >
+                              {isUsed ? 'مستعمل ومرتبط' : 'غير مستعمل'}
+                            </span>
+                          </div>
+
+                          {item.createdAtMs > 0 && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              {new Intl.DateTimeFormat('ar-IQ', {
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              }).format(new Date(item.createdAtMs))}
+                            </span>
+                          )}
+                        </div>
+
+                        {isUsed && (
+                          <div className="rounded-lg bg-white/55 dark:bg-slate-900/50 border border-white/60 dark:border-white/10 px-3 py-2 text-xs space-y-1">
+                            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200 min-w-0">
+                              <Mail className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                              <span className="font-semibold shrink-0">الحساب:</span>
+                              <span dir="ltr" className="truncate font-mono text-[11.5px]">
+                                {item.email || item.uid || 'غير متوفر'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200 min-w-0">
+                              <Smartphone className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                              <span className="font-semibold shrink-0">معرّف الجهاز:</span>
+                              <span dir="ltr" className="truncate font-mono text-[11.5px]">
+                                {item.deviceId || 'غير متوفر'}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`copy-code-link-${item.code}`}
+                            onClick={() => void handleCopyInviteLink(item.code)}
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-bold theme-text-accent flex items-center gap-1.5 transition-transform active:scale-[0.97]"
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                <span className="text-emerald-700 dark:text-emerald-300">
+                                  تم نسخ الرابط
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>نسخ الرابط</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-testid={`reset-code-btn-${item.code}`}
+                            onClick={() => void handleResetAccessCode(item)}
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl glass-icon-btn text-xs font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5 disabled:opacity-50 transition-transform active:scale-[0.97]"
+                          >
+                            {isBusy ? (
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            )}
+                            <span>إعادة تعيين (Reset)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-testid={`delete-code-btn-${item.code}`}
+                            onClick={() => void handleDeleteAccessCode(item)}
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-500/10 flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </section>
 
           {aboutSection}

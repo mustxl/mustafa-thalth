@@ -104,6 +104,101 @@
         "email",
         "createdAt"
       ]
+    },
+    "AccessCode": {
+      "title": "AccessCode",
+      "description": "Single-account and single-device student access code generated from the Control Panel",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_-]+$",
+          "description": "Unique uppercase access code matching the document ID"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "unused",
+            "active"
+          ],
+          "pattern": "^(unused|active)$",
+          "description": "Activation status of the access code"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Bound Firebase Auth user UID or null when unused"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Bound student email or null when unused"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "description": "Bound browser/device persistent identifier or null when unused"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the admin generated this access code"
+        }
+      },
+      "required": [
+        "code",
+        "status",
+        "uid",
+        "email",
+        "deviceId",
+        "createdAt"
+      ]
+    },
+    "UserBinding": {
+      "title": "UserBinding",
+      "description": "Per-user single-device and single-code binding record keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Bound Firebase Auth user UID matching the document ID"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_-]+$",
+          "description": "Activated access code bound to this user"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Student email associated with the bound account"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "description": "Unique device identifier bound to this account"
+        },
+        "boundAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the binding was activated"
+        }
+      },
+      "required": [
+        "uid",
+        "code",
+        "email",
+        "deviceId",
+        "boundAt"
+      ]
     }
   },
   "firestore": {
@@ -124,6 +219,18 @@
         "$ref": "#/entities/AdminUser"
       },
       "description": "Administrator role marker documents."
+    },
+    "/access_codes/{codeId}": {
+      "schema": {
+        "$ref": "#/entities/AccessCode"
+      },
+      "description": "Student access codes managed by the admin and atomically activated once per user and device."
+    },
+    "/user_bindings/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserBinding"
+      },
+      "description": "Single-account and single-device access binding records indexed by user UID."
     }
   }
 }

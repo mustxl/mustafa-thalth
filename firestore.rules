@@ -14,6 +14,10 @@ service cloud.firestore {
       return slotId is string && slotId.size() == 1 && slotId.matches('^[1-4]$');
     }
 
+    function isValidCodeId(codeId) {
+      return codeId is string && codeId.size() >= 4 && codeId.size() <= 64 && codeId.matches('^[A-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -72,6 +76,54 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAccessCode(data, codeId) {
+      return data.keys().hasAll(['code', 'status', 'uid', 'email', 'deviceId', 'createdAt'])
+        && data.keys().hasOnly(['code', 'status', 'uid', 'email', 'deviceId', 'createdAt'])
+        && data.code is string
+        && data.code.size() >= 4
+        && data.code.size() <= 64
+        && data.code == codeId
+        && data.status is string
+        && (data.status == 'unused' || data.status == 'active')
+        && (
+          (
+            data.status == 'unused'
+            && data.uid == null
+            && data.email == null
+            && data.deviceId == null
+          )
+          || (
+            data.status == 'active'
+            && data.uid is string
+            && data.uid.size() >= 1
+            && data.uid.size() <= 128
+            && data.deviceId is string
+            && data.deviceId.size() >= 8
+            && data.deviceId.size() <= 128
+            && (data.email == null || (data.email is string && data.email.size() <= 254))
+          )
+        )
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserBinding(data, userId) {
+      return data.keys().hasAll(['uid', 'code', 'email', 'deviceId', 'boundAt'])
+        && data.keys().hasOnly(['uid', 'code', 'email', 'deviceId', 'boundAt'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == userId
+        && data.code is string
+        && data.code.size() >= 4
+        && data.code.size() <= 64
+        && data.code.matches('^[A-Z0-9_\\-]+$')
+        && (data.email == null || (data.email is string && data.email.size() <= 254))
+        && data.deviceId is string
+        && data.deviceId.size() >= 8
+        && data.deviceId.size() <= 128
+        && data.boundAt is timestamp;
+    }
+
     match /controlLinks/{slotId} {
       allow get: if isValidSlotId(slotId);
       allow list: if false;
@@ -108,6 +160,61 @@ service cloud.firestore {
           'authorName'
         ]);
       allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    match /access_codes/{codeId} {
+      allow get: if isValidCodeId(codeId)
+        && isSignedIn()
+        && (isAdmin() || request.auth.token.email_verified == true);
+      allow list: if isAdmin();
+      allow create: if isValidCodeId(codeId)
+        && isValidAccessCode(incoming(), codeId)
+        && incoming().status == 'unused'
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidCodeId(codeId)
+        && isValidAccessCode(incoming(), codeId)
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            request.auth.token.email_verified == true
+            && existing().status == 'unused'
+            && incoming().status == 'active'
+            && incoming().uid == request.auth.uid
+            && (incoming().email == null || incoming().email == request.auth.token.email)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'uid',
+              'email',
+              'deviceId'
+            ])
+            && existsAfter(/databases/$(database)/documents/user_bindings/$(request.auth.uid))
+          )
+        );
+      allow delete: if isValidCodeId(codeId) && isAdmin();
+    }
+
+    match /user_bindings/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserBinding(incoming(), userId)
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == userId
+            && request.auth.token.email_verified == true
+            && incoming().boundAt == request.time
+            && getAfter(/databases/$(database)/documents/access_codes/$(incoming().code)).data.status == 'active'
+            && getAfter(/databases/$(database)/documents/access_codes/$(incoming().code)).data.uid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/access_codes/$(incoming().code)).data.deviceId == incoming().deviceId
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
     }
 
     match /admins/{userId} {

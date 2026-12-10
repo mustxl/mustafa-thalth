@@ -12,9 +12,12 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getFirestore,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -36,6 +39,14 @@ import {
   sanitizeAnnouncementMessage,
   type ChannelAnnouncement,
 } from './utils/announcements';
+import {
+  evaluateAccessCodeForUser,
+  isAdminEmail,
+  isValidAccessCodeFormat,
+  normalizeAccessCode,
+  setPendingSessionCode,
+  type AccessCodeRecord,
+} from './utils/accessCodes';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -319,4 +330,328 @@ export function formatStudentAuthError(err: unknown): string {
     return `يرجى إضافة النطاق الحالي (${window.location.hostname}) إلى Authorized domains في إعدادات Authentication داخل Firebase Console.`;
   }
   return 'تعذر تسجيل الدخول حالياً. تحقق من الاتصال بالإنترنت وحاول مرة أخرى.';
+}
+
+function parseTimestampMs(raw: unknown): number {
+  if (raw instanceof Timestamp) return raw.toMillis();
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    typeof (raw as { toMillis?: unknown }).toMillis === 'function'
+  ) {
+    return Number((raw as { toMillis: () => number }).toMillis()) || 0;
+  }
+  return 0;
+}
+
+function mapAccessCodeSnap(id: string, data: Record<string, unknown>): AccessCodeRecord {
+  const status = data.status === 'active' ? 'active' : 'unused';
+  return {
+    code: typeof data.code === 'string' ? data.code : id,
+    status,
+    uid: typeof data.uid === 'string' ? data.uid : null,
+    email: typeof data.email === 'string' ? data.email : null,
+    deviceId: typeof data.deviceId === 'string' ? data.deviceId : null,
+    createdAtMs: parseTimestampMs(data.createdAt),
+  };
+}
+
+export function subscribeToAccessCodes(
+  onCodes: (codes: AccessCodeRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'access_codes';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(200));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: AccessCodeRecord[] = snap.docs.map((docSnap) =>
+        mapAccessCodeSnap(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
+      onCodes(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    }
+  );
+}
+
+export async function createAccessCodeInFirestore(rawCode: string): Promise<AccessCodeRecord> {
+  const code = normalizeAccessCode(rawCode);
+  if (!isValidAccessCodeFormat(code)) {
+    throw new Error(
+      'صيغة الكود غير صالحة. استخدم حروفاً إنجليزية كبيرة وأرقاماً وشرطة (-) فقط (من 4 إلى 64 حرفاً).'
+    );
+  }
+
+  const path = `access_codes/${code}`;
+  const ref = doc(db, 'access_codes', code);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (existingSnap.exists()) {
+    throw new Error('هذا الكود موجود مسبقاً. اختر رمزاً آخر أو اضغط توليد رمز عشوائي.');
+  }
+
+  try {
+    await setDoc(ref, {
+      code,
+      status: 'unused',
+      uid: null,
+      email: null,
+      deviceId: null,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      code,
+      status: 'unused',
+      uid: null,
+      email: null,
+      deviceId: null,
+      createdAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function resetAccessCodeInFirestore(
+  code: string,
+  previousUid?: string | null
+): Promise<void> {
+  const cleanCode = normalizeAccessCode(code);
+  const path = `access_codes/${cleanCode}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'access_codes', cleanCode), {
+      status: 'unused',
+      uid: null,
+      email: null,
+      deviceId: null,
+    });
+    if (previousUid && previousUid.trim()) {
+      batch.delete(doc(db, 'user_bindings', previousUid.trim()));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAccessCodeFromFirestore(
+  code: string,
+  previousUid?: string | null
+): Promise<void> {
+  const cleanCode = normalizeAccessCode(code);
+  const path = `access_codes/${cleanCode}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'access_codes', cleanCode));
+    if (previousUid && previousUid.trim()) {
+      batch.delete(doc(db, 'user_bindings', previousUid.trim()));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export type StudentAccessVerificationResult =
+  | { ok: true; code: string; isAdminBypass?: boolean }
+  | { ok: false; reason: 'code_required' | 'not_found' | 'already_bound'; message: string };
+
+export async function verifyAndBindStudentAccess(
+  user: User,
+  candidateCodeInput: string | null,
+  deviceId: string
+): Promise<StudentAccessVerificationResult> {
+  if (isAdminEmail(user.email) && user.emailVerified) {
+    return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
+  }
+
+  const trimmedInput = candidateCodeInput?.trim() ?? '';
+  const candidateCode = trimmedInput ? normalizeAccessCode(trimmedInput) : '';
+
+  if (trimmedInput && !isValidAccessCodeFormat(candidateCode)) {
+    return {
+      ok: false,
+      reason: 'not_found',
+      message: 'رمز التفعيل غير صالح. تأكد من إدخال الرمز بشكل صحيح كما أرسله الأستاذ.',
+    };
+  }
+
+  if (candidateCode) {
+    const codePath = `access_codes/${candidateCode}`;
+    let codeSnap;
+    try {
+      codeSnap = await getDoc(doc(db, 'access_codes', candidateCode));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, codePath);
+    }
+
+    const codeDoc = codeSnap.exists()
+      ? mapAccessCodeSnap(codeSnap.id, codeSnap.data() as Record<string, unknown>)
+      : null;
+
+    const evalResult = evaluateAccessCodeForUser({
+      codeDoc,
+      currentUid: user.uid,
+      currentDeviceId: deviceId,
+    });
+
+    if (evalResult.action === 'deny') {
+      return {
+        ok: false,
+        reason: evalResult.reason,
+        message: evalResult.message,
+      };
+    }
+
+    const bindingPath = `user_bindings/${user.uid}`;
+
+    if (evalResult.action === 'allow_active') {
+      try {
+        const bindingSnap = await getDoc(doc(db, 'user_bindings', user.uid));
+        if (
+          !bindingSnap.exists() ||
+          bindingSnap.data()?.code !== candidateCode ||
+          bindingSnap.data()?.deviceId !== deviceId
+        ) {
+          await setDoc(doc(db, 'user_bindings', user.uid), {
+            uid: user.uid,
+            code: candidateCode,
+            email: user.email ?? null,
+            deviceId,
+            boundAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, bindingPath);
+      }
+      setPendingSessionCode(null);
+      return { ok: true, code: candidateCode };
+    }
+
+    // evalResult.action === 'activate_unused': check if user already has an active code on another device
+    try {
+      const bindingSnap = await getDoc(doc(db, 'user_bindings', user.uid));
+      if (bindingSnap.exists()) {
+        const bData = bindingSnap.data() as Record<string, unknown>;
+        const prevCode = typeof bData.code === 'string' ? bData.code : '';
+        const prevDeviceId = typeof bData.deviceId === 'string' ? bData.deviceId : '';
+        if (prevCode && prevCode !== candidateCode) {
+          const prevCodeSnap = await getDoc(doc(db, 'access_codes', prevCode));
+          if (
+            prevCodeSnap.exists() &&
+            prevCodeSnap.data()?.status === 'active' &&
+            prevCodeSnap.data()?.uid === user.uid &&
+            prevDeviceId &&
+            prevDeviceId !== deviceId
+          ) {
+            return {
+              ok: false,
+              reason: 'already_bound',
+              message: 'هذا الرابط مستعمل ومرتبط مسبقاً بحساب وجهاز آخر ولا يمكن مشاركته',
+            };
+          }
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, bindingPath);
+    }
+
+    // Atomic activation batch on both access_codes/{code} and user_bindings/{uid}
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'access_codes', candidateCode), {
+        status: 'active',
+        uid: user.uid,
+        email: user.email ?? null,
+        deviceId,
+      });
+      batch.set(doc(db, 'user_bindings', user.uid), {
+        uid: user.uid,
+        code: candidateCode,
+        email: user.email ?? null,
+        deviceId,
+        boundAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setPendingSessionCode(null);
+      return { ok: true, code: candidateCode };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, codePath);
+    }
+  }
+
+  // No code provided in URL/input: verify existing user_bindings/{uid}
+  const bindingPath = `user_bindings/${user.uid}`;
+  let bindingSnap;
+  try {
+    bindingSnap = await getDoc(doc(db, 'user_bindings', user.uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, bindingPath);
+  }
+
+  if (!bindingSnap.exists()) {
+    return {
+      ok: false,
+      reason: 'code_required',
+      message: 'يرجى إدخال رمز التفعيل الخاص بك أو فتح الرابط المرسل من الأستاذ لتفعيل الحساب.',
+    };
+  }
+
+  const bindingData = bindingSnap.data() as Record<string, unknown>;
+  const boundCode = typeof bindingData.code === 'string' ? bindingData.code : '';
+  const boundDeviceId = typeof bindingData.deviceId === 'string' ? bindingData.deviceId : '';
+
+  if (!boundCode) {
+    return {
+      ok: false,
+      reason: 'code_required',
+      message: 'يرجى إدخال رمز التفعيل الخاص بك لتفعيل الدخول.',
+    };
+  }
+
+  let codeSnap;
+  try {
+    codeSnap = await getDoc(doc(db, 'access_codes', boundCode));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `access_codes/${boundCode}`);
+  }
+
+  if (!codeSnap.exists() || codeSnap.data()?.status !== 'active') {
+    return {
+      ok: false,
+      reason: 'code_required',
+      message: 'تمت إعادة تعيين رمز التفعيل من قِبل المشرف. أدخل الرمز مجدداً أو افتح الرابط لتفعيل هذا الجهاز.',
+    };
+  }
+
+  const codeData = codeSnap.data() as Record<string, unknown>;
+  if (
+    codeData.uid !== user.uid ||
+    codeData.deviceId !== deviceId ||
+    boundDeviceId !== deviceId
+  ) {
+    return {
+      ok: false,
+      reason: 'already_bound',
+      message: 'هذا الرابط مستعمل ومرتبط مسبقاً بحساب وجهاز آخر ولا يمكن مشاركته',
+    };
+  }
+
+  return { ok: true, code: boundCode };
 }
