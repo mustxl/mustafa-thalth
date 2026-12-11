@@ -56,12 +56,14 @@ export interface ElectronConfigResult {
   subshells: SubshellOccupancy[];
   principalShells: PrincipalShellSummary[];
   period: number;
+  periodWord: string;
   groupNumber: number;
   groupRoman: string;
   block: 's' | 'p' | 'd';
   valenceElectrons: number;
   lewisDots: number;
   unpairedElectrons: number;
+  filledSPSubshells: SubshellOccupancy[];
   stepsAr: string[];
 }
 
@@ -160,6 +162,7 @@ export function calculateElectronConfig(atomicNumber: number): ElectronConfigRes
 
   const maxN = Math.max(...subshells.map((s) => s.n));
   const period = maxN;
+  const periodWord = ROMAN_A_GROUPS[period] ?? `${period}`;
   const lastSubshell = subshells[subshells.length - 1];
   const outerShellElectrons = shellTotals.get(maxN) ?? 0;
 
@@ -184,9 +187,13 @@ export function calculateElectronConfig(atomicNumber: number): ElectronConfigRes
     0
   );
 
+  const filledSPSubshells = subshells.filter(
+    (s) => (s.subshell === 's' || s.subshell === 'p') && s.electrons === s.capacity
+  );
+
   const stepsAr: string[] = [
     `1. الترتيب الإلكتروني حسب مبدأ أوفباو: ${notation}`,
-    `2. عدد مستويات الطاقة الرئيسية المشغولة = ${period} (أعلى رقم n)، إذن العنصر يقع في الدورة (${period}).`,
+    `2. عدد مستويات الطاقة الرئيسية المشغولة = ${period} (أعلى رقم n)، إذن العنصر يقع في الدورة (${periodWord}).`,
     atomicNumber === 2
       ? '3. حالة خاصة (الهيليوم He): غلافه الأول مشبع بإلكترونين (1s²)، لذا يقع في الزمرة الثامنة (الغازات النبيلة)، ويمتلك نقطتين في رمز لويس.'
       : lastSubshell.subshell === 'd'
@@ -204,12 +211,14 @@ export function calculateElectronConfig(atomicNumber: number): ElectronConfigRes
     subshells,
     principalShells,
     period,
+    periodWord,
     groupNumber,
     groupRoman,
     block,
     valenceElectrons,
     lewisDots,
     unpairedElectrons,
+    filledSPSubshells,
     stepsAr,
   };
 }
@@ -228,6 +237,7 @@ export interface ConcentrationInput {
   volumeUnit?: 'L' | 'mL';
   density?: number; // g/mL
   knownMassPercent?: number; // optional when density + V + %m1 is given to find m1
+  knownPercent?: number; // %m1 or %V1 when solving 2-of-3 unknowns in percent modes
 }
 
 export interface ConcentrationSuccess {
@@ -251,50 +261,107 @@ function fmt(val: number): string {
 }
 
 export function solveConcentrationProblem(input: ConcentrationInput): ConcentrationOutput {
-  if (input.type === 'mass_percent') {
-    const m1 = input.soluteValue;
-    const m2 = input.solventValue;
-    if (m1 === undefined || m2 === undefined || !Number.isFinite(m1) || !Number.isFinite(m2) || m1 <= 0 || m2 <= 0) {
-      return { ok: false, errorAr: 'أدخل قيماً موجبة صحيحة لكتلة المذاب (m₁) وكتلة المذيب (m₂) بالغرام.' };
-    }
-    const mT = m1 + m2;
-    const p1 = (m1 / mT) * 100;
-    const p2 = (m2 / mT) * 100;
-    return {
-      ok: true,
-      summaryLabel: 'النسبة المئوية الكتلية للمذاب والمذيب',
-      primaryResult: `${fmt(p1)}% (المذاب)`,
-      secondaryResult: `${fmt(p2)}% (المذيب)`,
-      totalValue: `mₜ = ${fmt(mT)} g`,
-      stepsAr: [
-        `m₁ (كتلة المذاب) = ${fmt(m1)} g ، m₂ (كتلة المذيب) = ${fmt(m2)} g`,
-        `كتلة المحلول الكلية: mₜ = m₁ + m₂ = ${fmt(m1)} + ${fmt(m2)} = ${fmt(mT)} g`,
-        `النسبة الكتلية للمذاب = (m₁ / mₜ) × 100% = (${fmt(m1)} / ${fmt(mT)}) × 100% = ${fmt(p1)}%`,
-        `النسبة الكتلية للمذيب = (m₂ / mₜ) × 100% = (${fmt(m2)} / ${fmt(mT)}) × 100% = ${fmt(p2)}%`,
-      ],
-    };
-  }
+  if (input.type === 'mass_percent' || input.type === 'volume_percent') {
+    const isMass = input.type === 'mass_percent';
+    const vSym = isMass ? 'm' : 'V';
+    const unit = isMass ? 'g' : 'mL';
+    const kindWord = isMass ? 'كتلة' : 'حجم';
+    const pctWord = isMass ? 'الكتلية' : 'الحجمية';
 
-  if (input.type === 'volume_percent') {
-    const v1 = input.soluteValue;
-    const v2 = input.solventValue;
-    if (v1 === undefined || v2 === undefined || !Number.isFinite(v1) || !Number.isFinite(v2) || v1 <= 0 || v2 <= 0) {
-      return { ok: false, errorAr: 'أدخل قيماً موجبة صحيحة لحجم المذاب (V₁) وحجم المذيب (V₂).' };
+    const hasSolute = input.soluteValue !== undefined;
+    const hasSolvent = input.solventValue !== undefined;
+    const hasPct = input.knownPercent !== undefined;
+    const providedCount = Number(hasSolute) + Number(hasSolvent) + Number(hasPct);
+
+    if (providedCount !== 2) {
+      return {
+        ok: false,
+        errorAr:
+          providedCount === 3
+            ? 'أدخل قيمتين فقط واترك الخانة الثالثة المجهولة فارغة لحسابها.'
+            : 'أدخل قيمتين من الخانات الثلاث، واترك الخانة المجهولة فارغة لحسابها.',
+      };
     }
-    const vT = v1 + v2;
-    const p1 = (v1 / vT) * 100;
-    const p2 = (v2 / vT) * 100;
+
+    if (hasSolute && (!Number.isFinite(input.soluteValue) || (input.soluteValue as number) <= 0)) {
+      return { ok: false, errorAr: `أدخل قيمة موجبة صحيحة لـ ${kindWord} المذاب (${vSym}₁).` };
+    }
+    if (hasSolvent && (!Number.isFinite(input.solventValue) || (input.solventValue as number) <= 0)) {
+      return { ok: false, errorAr: `أدخل قيمة موجبة صحيحة لـ ${kindWord} المذيب (${vSym}₂).` };
+    }
+    if (
+      hasPct &&
+      (!Number.isFinite(input.knownPercent) ||
+        (input.knownPercent as number) <= 0 ||
+        (input.knownPercent as number) >= 100)
+    ) {
+      return {
+        ok: false,
+        errorAr: `النسبة المئوية ${pctWord} للمذاب يجب أن تكون أكبر من 0% وأقل من 100%.`,
+      };
+    }
+
+    // Case 1: solute + solvent -> find %
+    if (hasSolute && hasSolvent) {
+      const x1 = input.soluteValue as number;
+      const x2 = input.solventValue as number;
+      const xT = x1 + x2;
+      const p1 = (x1 / xT) * 100;
+      const p2 = (x2 / xT) * 100;
+      return {
+        ok: true,
+        summaryLabel: `النسبة المئوية ${pctWord} للمذاب والمذيب`,
+        primaryResult: `${fmt(p1)}% (المذاب)`,
+        secondaryResult: `${fmt(p2)}% (المذيب)`,
+        totalValue: `${vSym}ₜ = ${fmt(xT)} ${unit}`,
+        stepsAr: [
+          `${vSym}₁ (${kindWord} المذاب) = ${fmt(x1)} ${unit} ، ${vSym}₂ (${kindWord} المذيب) = ${fmt(x2)} ${unit}`,
+          `${kindWord} المحلول الكلي: ${vSym}ₜ = ${vSym}₁ + ${vSym}₂ = ${fmt(x1)} + ${fmt(x2)} = ${fmt(xT)} ${unit}`,
+          `النسبة ${pctWord} للمذاب = (${vSym}₁ / ${vSym}ₜ) × 100% = (${fmt(x1)} / ${fmt(xT)}) × 100% = ${fmt(p1)}%`,
+          `النسبة ${pctWord} للمذيب = (${vSym}₂ / ${vSym}ₜ) × 100% = (${fmt(x2)} / ${fmt(xT)}) × 100% = ${fmt(p2)}%`,
+        ],
+      };
+    }
+
+    // Case 2: solvent + %solute -> find solute
+    if (hasSolvent && hasPct) {
+      const x2 = input.solventValue as number;
+      const p1 = input.knownPercent as number;
+      const p2 = 100 - p1;
+      const x1 = (p1 * x2) / p2;
+      const xT = x1 + x2;
+      return {
+        ok: true,
+        summaryLabel: `حساب ${kindWord} المذاب (${vSym}₁) من النسبة ${pctWord} و${kindWord} المذيب`,
+        primaryResult: `${vSym}₁ = ${fmt(x1)} ${unit}`,
+        secondaryResult: `${fmt(p2)}% (المذيب)`,
+        totalValue: `${vSym}ₜ = ${fmt(xT)} ${unit}`,
+        stepsAr: [
+          `${vSym}₂ (${kindWord} المذيب) = ${fmt(x2)} ${unit} ، النسبة ${pctWord} للمذاب = ${fmt(p1)}%`,
+          `من قانون النسبة ${pctWord}: ${fmt(p1)}% = (${vSym}₁ / (${vSym}₁ + ${fmt(x2)})) × 100%`,
+          `${vSym}₁ = (${fmt(p1)} × ${fmt(x2)}) / (100 - ${fmt(p1)}) = ${fmt(p1 * x2)} / ${fmt(p2)} = ${fmt(x1)} ${unit}`,
+          `${kindWord} المحلول الكلي: ${vSym}ₜ = ${vSym}₁ + ${vSym}₂ = ${fmt(x1)} + ${fmt(x2)} = ${fmt(xT)} ${unit}`,
+        ],
+      };
+    }
+
+    // Case 3: solute + %solute -> find solvent
+    const x1 = input.soluteValue as number;
+    const p1 = input.knownPercent as number;
+    const p2 = 100 - p1;
+    const xT = (x1 * 100) / p1;
+    const x2 = xT - x1;
     return {
       ok: true,
-      summaryLabel: 'النسبة المئوية الحجمية للمذاب والمذيب',
-      primaryResult: `${fmt(p1)}% (المذاب)`,
+      summaryLabel: `حساب ${kindWord} المذيب (${vSym}₂) من النسبة ${pctWord} و${kindWord} المذاب`,
+      primaryResult: `${vSym}₂ = ${fmt(x2)} ${unit}`,
       secondaryResult: `${fmt(p2)}% (المذيب)`,
-      totalValue: `Vₜ = ${fmt(vT)} mL`,
+      totalValue: `${vSym}ₜ = ${fmt(xT)} ${unit}`,
       stepsAr: [
-        `V₁ (حجم المذاب) = ${fmt(v1)} mL ، V₂ (حجم المذيب) = ${fmt(v2)} mL`,
-        `حجم المحلول الكلي: Vₜ = V₁ + V₂ = ${fmt(v1)} + ${fmt(v2)} = ${fmt(vT)} mL`,
-        `النسبة الحجمية للمذاب = (V₁ / Vₜ) × 100% = (${fmt(v1)} / ${fmt(vT)}) × 100% = ${fmt(p1)}%`,
-        `النسبة الحجمية للمذيب = (V₂ / Vₜ) × 100% = (${fmt(v2)} / ${fmt(vT)}) × 100% = ${fmt(p2)}%`,
+        `${vSym}₁ (${kindWord} المذاب) = ${fmt(x1)} ${unit} ، النسبة ${pctWord} للمذاب = ${fmt(p1)}%`,
+        `من قانون النسبة ${pctWord}: ${fmt(p1)}% = (${fmt(x1)} / ${vSym}ₜ) × 100% ⇐ ${vSym}ₜ = (${fmt(x1)} × 100) / ${fmt(p1)} = ${fmt(xT)} ${unit}`,
+        `${kindWord} المذيب: ${vSym}₂ = ${vSym}ₜ - ${vSym}₁ = ${fmt(xT)} - ${fmt(x1)} = ${fmt(x2)} ${unit}`,
+        `النسبة ${pctWord} للمذيب = 100% - ${fmt(p1)}% = ${fmt(p2)}%`,
       ],
     };
   }

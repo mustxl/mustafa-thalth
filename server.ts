@@ -3,10 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { answerFromLocalCurriculum } from './src/utils/studyProgress';
 import {
-  checkChatRateLimit,
   clearLoginAttempts,
   extractBearerToken,
   extractClientIp,
@@ -26,23 +23,6 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-const SYSTEM_INSTRUCTIONS: Record<string, string> = {
-  explain: `أنت مدرس كيمياء عراقي خبير متخصص في منهج الكيمياء للصف الثالث المتوسط (الكتاب المنهجي الرسمي وملزمة الأستاذ مصطفى الأعرجي).
-التزم التزاماً صارماً بأن يكون جوابك للتعاريف والتعاليل والتحضيرات والكشوفات والمعادلات **نصاً من الكتاب المنهجي أو الملزمة المعتمدة** بدون تحوير أو إعادة صياغة تغير الكلمات المطلوبة في التصحيح الوزاري.
-ابدأ دائماً بكتابة «الجواب المعتمد نصاً (من الكتاب والملزمة):» وضع فيه النص الرسمي كاملاً، وإذا طلب الطالب تبسيطاً أضف تحته فقرة قصيرة بعنوان «توضيح للفهم:» مع التأكيد على حفظ النص الرسمي أعلاه.`,
-
-  problem: `أنت مدرس كيمياء متخصص في حل مسائل الفصل الأول (الترتيب الإلكتروني ورمز لويس والخواص الدورية) والفصل الرابع (النسبة المئوية الكتلية والحجمية والتركيز g/L والكثافة) ومعادلات الفصول 2–9 وفق نص كتاب الكيمياء الثالث المتوسط والملزمة.
-اعرض الحل بالطريقة المعتمدة نصاً في الكتاب: (المعطيات -> القانون -> التعويض -> الناتج النهائي مع الوحدة)، واكتب المعادلات الموزونة وشروط التفاعل طبق الأصل.`,
-
-  exam: `أنت مصحح ومعدّ للأجوبة النموذجية الوزارية لمادة الكيمياء للصف الثالث المتوسط في العراق (2018–2026).
-في الامتحان الوزاري يُطلب الجواب نصاً من الكتاب المنهجي أو الملزمة المعتمدة؛ لذا قدّم الإجابة النموذجية **نصاً طبق الأصل من الكتاب** بدون اختصار مخل أو صياغة عامية، مع إبراز الكلمات المفتاحية والمعادلة الموزونة إن وجدت.`,
-};
-
-interface IncomingMessage {
-  role: 'user' | 'model';
-  text: string;
-}
-
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
@@ -55,7 +35,6 @@ async function startServer() {
     next();
   });
 
-  app.use('/api/chat', express.json({ limit: '64kb' }));
   app.use(express.json({ limit: '128kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -111,111 +90,6 @@ async function startServer() {
 
     clearLoginAttempts(ip);
     return res.json({ token: issueControlSessionToken() });
-  });
-
-  app.post('/api/chat', async (req, res) => {
-    const ip = extractClientIp(
-      req.ip,
-      req.headers['x-forwarded-for'],
-      req.socket.remoteAddress
-    );
-    const rateCheck = checkChatRateLimit(ip);
-    if (!rateCheck.allowed) {
-      return res.status(429).json({ error: rateCheck.error });
-    }
-
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
-    const { message, history = [], mode = 'explain', thinkingMode = false } = req.body ?? {};
-    if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
-      return res.status(400).json({ error: 'يرجى كتابة سؤال كيميائي واضح قبل الإرسال.' });
-    }
-
-    const localAnswer = answerFromLocalCurriculum(message);
-
-    if (!apiKey) {
-      return res.json({
-        reply: localAnswer,
-        isLocalFallback: true,
-      });
-    }
-
-    const systemInstruction = SYSTEM_INSTRUCTIONS[mode] ?? SYSTEM_INSTRUCTIONS.explain;
-    const thinkingLevel = thinkingMode ? ThinkingLevel.HIGH : ThinkingLevel.LOW;
-
-    const formattedHistory = Array.isArray(history)
-      ? (history as IncomingMessage[])
-          .filter(
-            (m) =>
-              m &&
-              (m.role === 'user' || m.role === 'model') &&
-              typeof m.text === 'string' &&
-              m.text.trim()
-          )
-          .slice(-16)
-          .map((m) => ({
-            role: m.role,
-            parts: [{ text: m.text.slice(0, 4000) }],
-          }))
-      : [];
-
-    const groundedMessage = localAnswer
-      ? `سؤال الطالب: ${message.trim()}\n\nمقتطف مرجعي من المنهج والملزمة (التزم به نصاً عند التطابق):\n${localAnswer.slice(0, 3000)}`
-      : message.trim();
-
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
-      const supportsThinkingLevel = /^gemini-[34]/i.test(modelName);
-      const chatConfig: {
-        systemInstruction: string;
-        thinkingConfig?: { thinkingLevel: ThinkingLevel };
-      } = {
-        systemInstruction,
-      };
-      if (supportsThinkingLevel) {
-        chatConfig.thinkingConfig = {
-          thinkingLevel,
-        };
-      }
-
-      const chat = ai.chats.create({
-        model: modelName,
-        history: formattedHistory,
-        config: chatConfig,
-      });
-
-      const response = await chat.sendMessage({
-        message: groundedMessage,
-      });
-
-      const reply = response.text?.trim();
-      if (!reply) {
-        return res.status(502).json({
-          error: 'لم يرد المساعد الذكي بمحتوى نصي. حاول إعادة صياغة السؤال.',
-        });
-      }
-
-      return res.json({
-        reply,
-        model: modelName,
-        thinkingLevel: thinkingMode ? 'HIGH' : 'LOW',
-      });
-    } catch (error) {
-      const errName = error instanceof Error ? error.name : 'UnknownError';
-      console.error(`Gemini chat fallback triggered (${errName})`);
-      return res.json({
-        reply: localAnswer,
-        isLocalFallback: true,
-      });
-    }
   });
 
   if (!isProduction) {

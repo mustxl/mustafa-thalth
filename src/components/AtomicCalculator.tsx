@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Atom } from 'lucide-react';
-import { calculateElectronConfig, CURRICULUM_ELEMENTS } from '../utils/chemistryLogic';
+import { calculateElectronConfig, CURRICULUM_ELEMENTS, toSuperscript } from '../utils/chemistryLogic';
 
 const PRESET_Z = [2, 6, 7, 8, 11, 13, 17, 20];
 
@@ -133,7 +133,25 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
               الترتيب الإلكتروني لعنصر {result.nameAr} ({result.symbol} · Z={result.atomicNumber})
             </div>
             <div data-testid="electron-notation" className="font-formula text-lg md:text-xl font-semibold text-sky-700 dark:text-sky-300 tracking-wide">
-              {result.notation}
+              {result.subshells.map((sub, idx) => {
+                const isOuterShell = sub.n === result.period;
+                return (
+                  <React.Fragment key={sub.label}>
+                    {idx > 0 ? ' ' : null}
+                    <span
+                      className={
+                        isOuterShell
+                          ? 'text-rose-600 dark:text-rose-400 font-bold'
+                          : undefined
+                      }
+                      title={isOuterShell ? `الغلاف الأخير (n=${sub.n})` : undefined}
+                    >
+                      {sub.label}
+                      {toSuperscript(sub.electrons)}
+                    </span>
+                  </React.Fragment>
+                );
+              })}
             </div>
           </div>
 
@@ -143,25 +161,42 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
               توزيع الإلكترونات في الأوربيتالات (قاعدة هوند):
             </div>
             <div className="flex flex-wrap gap-3" dir="ltr">
-              {result.subshells.map((sub) => (
-                <div key={sub.label} className="flex flex-col items-center gap-1">
-                  <div className="flex items-center gap-1">
-                    {sub.orbitals.map((orb, idx) => (
-                      <div
-                        key={idx}
-                        aria-label={`${sub.label} orbital ${idx + 1}`}
-                        className="w-8 h-8 rounded glass-input flex items-center justify-center font-formula text-xs text-slate-800 dark:text-slate-100"
-                      >
-                        {orb.up ? '↑' : ''}
-                        {orb.down ? '↓' : ''}
-                      </div>
-                    ))}
+              {result.subshells.map((sub) => {
+                const isOuterShell = sub.n === result.period;
+                return (
+                  <div key={sub.label} className="flex flex-col items-center gap-1">
+                    <div
+                      className={`inline-flex items-center border-[1.5px] border-black shadow-2xs ${
+                        isOuterShell
+                          ? 'bg-rose-100 dark:bg-rose-200'
+                          : 'bg-white/95 dark:bg-slate-100'
+                      }`}
+                    >
+                      {sub.orbitals.map((orb, idx) => (
+                        <div
+                          key={idx}
+                          aria-label={`${sub.label} orbital ${idx + 1}${isOuterShell ? ' (outer shell)' : ''}`}
+                          className={`w-8 h-8 flex items-center justify-center font-formula text-xs font-bold border-e-[1.5px] last:border-e-0 border-black ${
+                            isOuterShell ? 'text-rose-800' : 'text-slate-950'
+                          }`}
+                        >
+                          {orb.up ? '↑' : ''}
+                          {orb.down ? '↓' : ''}
+                        </div>
+                      ))}
+                    </div>
+                    <span
+                      className={`font-formula text-[11px] ${
+                        isOuterShell
+                          ? 'text-rose-600 dark:text-rose-400 font-bold'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {sub.label}
+                    </span>
                   </div>
-                  <span className="font-formula text-[11px] text-slate-600 dark:text-slate-400">
-                    {sub.label}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -203,7 +238,7 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
           <dl className="grid grid-cols-2 gap-3 pt-3 border-t border-white/50 dark:border-white/10 text-center">
             <div>
               <dt className="text-[11px] text-slate-600 dark:text-slate-400">الدورة</dt>
-              <dd className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">{result.period}</dd>
+              <dd className="text-base font-bold text-slate-900 dark:text-slate-100">{result.periodWord}</dd>
             </div>
             <div>
               <dt className="text-[11px] text-slate-600 dark:text-slate-400">الزمرة</dt>
@@ -214,10 +249,61 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
               <dd className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-formula">{result.block}</dd>
             </div>
             <div>
-              <dt className="text-[11px] text-slate-600 dark:text-slate-400">إلكترونات منفردة</dt>
+              <dt className="text-[11px] text-slate-600 dark:text-slate-400">عدد الالكترونات الغير مزدوجة</dt>
               <dd className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">{result.unpairedElectrons}</dd>
             </div>
           </dl>
+
+          <div className="pt-3 border-t border-white/50 dark:border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                مستويات الطاقة الثانوية (s و p) المملوءة:
+              </span>
+              <span className="text-sm font-bold text-sky-700 dark:text-sky-300 tabular-nums">
+                {result.filledSPSubshells.length}
+              </span>
+            </div>
+
+            {result.filledSPSubshells.length === 0 ? (
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 text-center">
+                لا توجد مستويات ثانوية (s أو p) مملوءة بالإلكترونات.
+              </p>
+            ) : (
+              <>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between gap-2">
+                  <span>
+                    s المملوءة: {result.filledSPSubshells.filter((s) => s.subshell === 's').length} · p المملوءة:{' '}
+                    {result.filledSPSubshells.filter((s) => s.subshell === 'p').length}
+                  </span>
+                  <span>
+                    الأوربيتالات المملوءة: {result.filledSPSubshells.reduce((sum, s) => sum + s.orbitals.length, 0)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2.5 pt-1" dir="ltr">
+                  {result.filledSPSubshells.map((sub) => (
+                    <div key={`filled-${sub.label}`} className="flex flex-col items-center gap-1">
+                      <div className="inline-flex items-center border-[1.5px] border-black bg-white/95 dark:bg-slate-100 shadow-2xs">
+                        {sub.orbitals.map((orb, idx) => (
+                          <div
+                            key={idx}
+                            aria-label={`${sub.label} filled orbital ${idx + 1}`}
+                            className="w-6 h-6 flex items-center justify-center font-formula text-[10px] font-bold text-slate-950 border-e-[1.5px] last:border-e-0 border-black"
+                          >
+                            {orb.up ? '↑' : ''}
+                            {orb.down ? '↓' : ''}
+                          </div>
+                        ))}
+                      </div>
+                      <span className="font-formula text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        {sub.label}
+                        {toSuperscript(sub.electrons)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </section>

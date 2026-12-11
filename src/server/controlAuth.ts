@@ -16,11 +16,6 @@ export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_FAILURES = 10;
 
-const CHAT_SHORT_WINDOW_MS = 10 * 60 * 1000;
-const CHAT_SHORT_MAX = 20;
-const CHAT_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
-export const CHAT_DAILY_MAX = 200;
-
 export function getValidEnvOverride(raw: string | undefined, requireEmail = false): string | null {
   const val = raw?.trim();
   if (!val) return null;
@@ -34,22 +29,19 @@ export function getValidEnvOverride(raw: string | undefined, requireEmail = fals
   return val;
 }
 
+const CONFIGURED_SESSION_SECRET = getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false);
+const HAS_CONFIGURED_SESSION_SECRET = Boolean(CONFIGURED_SESSION_SECRET);
 const SESSION_SIGNING_SECRET =
-  getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false) ||
-  crypto.randomBytes(32).toString('hex');
+  CONFIGURED_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
-if (
-  process.env.NODE_ENV === 'production' &&
-  !getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false)
-) {
+if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_SESSION_SECRET) {
   console.warn(
     '[controlAuth] CONTROL_SESSION_SECRET is not set in production; using ephemeral runtime signing key.'
   );
 }
 
+// Note: Serverless instances are stateless; in-memory brute-force tracking protects each warm instance.
 const loginAttempts = new Map<string, { failures: number; resetAt: number }>();
-const chatShortWindowAttempts = new Map<string, { count: number; resetAt: number }>();
-const chatDailyAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function timingSafeSha256Equal(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
@@ -115,38 +107,70 @@ export function verifyControlSessionToken(token: string | null): boolean {
 
   const sigBuf = Buffer.from(sig, 'utf8');
   const expectedBuf = Buffer.from(expectedSig, 'utf8');
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+  const hmacMatches =
+    sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf);
+
+  if (!hmacMatches) {
+    if (!HAS_CONFIGURED_SESSION_SECRET && sig.length === expectedSig.length) {
+      console.warn(
+        '[controlAuth] Ephemeral session secret mismatch across serverless instances; set CONTROL_SESSION_SECRET in env vars.'
+      );
+    }
     return false;
   }
 
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       role?: unknown;
+      iat?: unknown;
       exp?: unknown;
     };
+    const now = Date.now();
     return (
       parsed.role === 'control_admin' &&
       typeof parsed.exp === 'number' &&
-      parsed.exp > Date.now()
+      parsed.exp > now &&
+      typeof parsed.iat === 'number' &&
+      parsed.iat <= now + 60_000
     );
   } catch {
     return false;
   }
 }
 
+function firstForwardedIp(header: string | string[] | undefined): string | null {
+  if (typeof header === 'string' && header.trim()) {
+    return header.split(',')[0]?.trim() || null;
+  }
+  if (Array.isArray(header) && header[0]) {
+    return header[0].split(',')[0]?.trim() || null;
+  }
+  return null;
+}
+
 export function extractClientIp(
   reqIp: string | undefined,
-  forwardedForHeader: string | string[] | undefined,
+  headersOrForwarded:
+    | string
+    | string[]
+    | Record<string, string | string[] | undefined>
+    | undefined,
   remoteAddress: string | undefined
 ): string {
   if (reqIp && reqIp.trim()) return reqIp.trim();
-  if (typeof forwardedForHeader === 'string' && forwardedForHeader.trim()) {
-    return forwardedForHeader.split(',')[0]?.trim() || 'unknown';
+  if (
+    headersOrForwarded &&
+    typeof headersOrForwarded === 'object' &&
+    !Array.isArray(headersOrForwarded)
+  ) {
+    return (
+      firstForwardedIp(headersOrForwarded['x-vercel-forwarded-for']) ||
+      firstForwardedIp(headersOrForwarded['x-forwarded-for']) ||
+      remoteAddress ||
+      'unknown'
+    );
   }
-  if (Array.isArray(forwardedForHeader) && forwardedForHeader[0]) {
-    return forwardedForHeader[0].split(',')[0]?.trim() || 'unknown';
-  }
-  return remoteAddress || 'unknown';
+  return firstForwardedIp(headersOrForwarded) || remoteAddress || 'unknown';
 }
 
 export function isLoginRateLimited(ip: string, now = Date.now()): boolean {
@@ -175,52 +199,4 @@ export function recordFailedLoginAttempt(ip: string, now = Date.now()): void {
 
 export function clearLoginAttempts(ip: string): void {
   loginAttempts.delete(ip);
-}
-
-export function checkChatRateLimit(
-  ip: string,
-  now = Date.now()
-): { allowed: true } | { allowed: false; error: string } {
-  const shortRec = chatShortWindowAttempts.get(ip);
-  if (shortRec && shortRec.resetAt > now && shortRec.count >= CHAT_SHORT_MAX) {
-    return {
-      allowed: false,
-      error: 'لقد أرسلت عدداً كبيراً من الأسئلة خلال وقت قصير. يرجى الانتظار بضع دقائق ثم المحاولة مجدداً.',
-    };
-  }
-
-  const dailyRec = chatDailyAttempts.get(ip);
-  if (dailyRec && dailyRec.resetAt > now && dailyRec.count >= CHAT_DAILY_MAX) {
-    return {
-      allowed: false,
-      error: 'تم بلوغ الحد اليومي لأسئلة المساعد الذكي. يمكنك المتابعة بالبحث المباشر في الملزمة أو المحاولة غداً.',
-    };
-  }
-
-  chatShortWindowAttempts.set(
-    ip,
-    shortRec && shortRec.resetAt > now
-      ? { count: shortRec.count + 1, resetAt: shortRec.resetAt }
-      : { count: 1, resetAt: now + CHAT_SHORT_WINDOW_MS }
-  );
-
-  chatDailyAttempts.set(
-    ip,
-    dailyRec && dailyRec.resetAt > now
-      ? { count: dailyRec.count + 1, resetAt: dailyRec.resetAt }
-      : { count: 1, resetAt: now + CHAT_DAILY_WINDOW_MS }
-  );
-
-  if (chatShortWindowAttempts.size > 5000) {
-    for (const [k, v] of chatShortWindowAttempts.entries()) {
-      if (v.resetAt <= now) chatShortWindowAttempts.delete(k);
-    }
-  }
-  if (chatDailyAttempts.size > 5000) {
-    for (const [k, v] of chatDailyAttempts.entries()) {
-      if (v.resetAt <= now) chatDailyAttempts.delete(k);
-    }
-  }
-
-  return { allowed: true };
 }

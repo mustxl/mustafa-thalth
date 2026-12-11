@@ -13,42 +13,67 @@ test('Electron configuration for Sodium (Z=11) matches Iraqi 3rd Intermediate cu
   assert.equal(na.symbol, 'Na');
   assert.equal(na.notation, '1s² 2s² 2p⁶ 3s¹');
   assert.equal(na.period, 3);
+  assert.equal(na.periodWord, 'الثالثة');
   assert.equal(na.groupRoman, 'الأولى');
   assert.equal(na.lewisDots, 1);
   assert.equal(na.unpairedElectrons, 1);
+  assert.deepEqual(
+    na.filledSPSubshells.map((s) => s.label),
+    ['1s', '2s', '2p']
+  );
 });
 
 test('Electron configuration for Aluminum (Z=13) and Nitrogen (Z=7) follow Hund rule', () => {
   const n = calculateElectronConfig(7);
   assert.equal(n.notation, '1s² 2s² 2p³');
   assert.equal(n.period, 2);
+  assert.equal(n.periodWord, 'الثانية');
   assert.equal(n.groupRoman, 'الخامسة');
   assert.equal(n.lewisDots, 5);
   assert.equal(n.unpairedElectrons, 3); // 2p3 has 3 unpaired electrons
+  assert.deepEqual(
+    n.filledSPSubshells.map((s) => s.label),
+    ['1s', '2s']
+  );
 
   const al = calculateElectronConfig(13);
   assert.equal(al.notation, '1s² 2s² 2p⁶ 3s² 3p¹');
   assert.equal(al.period, 3);
+  assert.equal(al.periodWord, 'الثالثة');
   assert.equal(al.groupRoman, 'الثالثة');
   assert.equal(al.lewisDots, 3);
   assert.equal(al.unpairedElectrons, 1);
+  assert.deepEqual(
+    al.filledSPSubshells.map((s) => s.label),
+    ['1s', '2s', '2p', '3s']
+  );
 });
 
 test('Helium (Z=2) special case sits in 8th group (noble gases) with 2 Lewis dots', () => {
   const he = calculateElectronConfig(2);
   assert.equal(he.notation, '1s²');
   assert.equal(he.period, 1);
+  assert.equal(he.periodWord, 'الأولى');
   assert.equal(he.groupRoman, 'الثامنة (الغازات النبيلة)');
   assert.equal(he.lewisDots, 2);
   assert.equal(he.unpairedElectrons, 0);
+  assert.deepEqual(
+    he.filledSPSubshells.map((s) => s.label),
+    ['1s']
+  );
 });
 
 test('Calcium (Z=20) uses 4s2 and sits in Period 4, Group 2', () => {
   const ca = calculateElectronConfig(20);
   assert.equal(ca.notation, '1s² 2s² 2p⁶ 3s² 3p⁶ 4s²');
   assert.equal(ca.period, 4);
+  assert.equal(ca.periodWord, 'الرابعة');
   assert.equal(ca.groupRoman, 'الثانية');
   assert.equal(ca.lewisDots, 2);
+  assert.deepEqual(
+    ca.filledSPSubshells.map((s) => s.label),
+    ['1s', '2s', '2p', '3s', '3p', '4s']
+  );
 });
 
 test('Chapter 4 mass percentage solver matches Textbook Example 4-1 (20g NaCl + 32g H2O? -> 15.3g + 155g)', () => {
@@ -105,6 +130,41 @@ test('Chapter 4 solver rejects non-positive inputs and invalid solute > total ma
     soluteValue: 80,
   });
   assert.equal(over.ok, false);
+});
+
+test('Chapter 4 mass and volume percent solve any 2-of-3 unknowns cleanly', () => {
+  // Known m2 = 80 g and %m1 = 20% -> m1 = 20 g
+  const findM1 = solveConcentrationProblem({
+    type: 'mass_percent',
+    solventValue: 80,
+    knownPercent: 20,
+  });
+  assert.equal(findM1.ok, true);
+  if (findM1.ok) {
+    assert.equal(findM1.primaryResult, 'm₁ = 20 g');
+    assert.equal(findM1.totalValue, 'mₜ = 100 g');
+  }
+
+  // Known V1 = 25 mL and %V1 = 25% -> VT = 100 mL, V2 = 75 mL
+  const findV2 = solveConcentrationProblem({
+    type: 'volume_percent',
+    soluteValue: 25,
+    knownPercent: 25,
+  });
+  assert.equal(findV2.ok, true);
+  if (findV2.ok) {
+    assert.equal(findV2.primaryResult, 'V₂ = 75 mL');
+    assert.equal(findV2.totalValue, 'Vₜ = 100 mL');
+  }
+
+  // Providing all 3 fields must prompt user to leave one unknown empty
+  const allThree = solveConcentrationProblem({
+    type: 'mass_percent',
+    soluteValue: 20,
+    solventValue: 80,
+    knownPercent: 20,
+  });
+  assert.equal(allThree.ok, false);
 });
 
 test('Arabic normalization and ministerial filtering work across hamza and taa marbuta variants', () => {

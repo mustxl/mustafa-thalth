@@ -1,18 +1,27 @@
-import { Suspense, lazy, useState, useEffect } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { MotionConfig } from 'motion/react';
 import { HeaderNav, type AppTab } from './components/HeaderNav';
-import { ChaptersView } from './components/ChaptersView';
 import type { LabTool } from './components/LabsView';
 import { AuthGateView } from './components/AuthGateView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 
+const ChaptersView = lazy(() =>
+  import('./components/ChaptersView').then((mod) => ({ default: mod.ChaptersView }))
+);
 const LabsView = lazy(() =>
   import('./components/LabsView').then((mod) => ({ default: mod.LabsView }))
 );
 const ControlPanelView = lazy(() =>
   import('./components/ControlPanelView').then((mod) => ({ default: mod.ControlPanelView }))
 );
+const OnboardingTour = lazy(() =>
+  import('./components/OnboardingTour').then((mod) => ({ default: mod.OnboardingTour }))
+);
+import {
+  hasCompletedOnboardingTour,
+  markOnboardingTourCompleted,
+} from './utils/onboardingTour';
 import type { User } from 'firebase/auth';
 import {
   signOutUser,
@@ -79,6 +88,11 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const [progress, setProgress] = useState<StudyProgressState>(() => loadProgressFromStorage());
   const [activeTab, setActiveTab] = useState<AppTab>('chapters');
+  const [visitedTabs, setVisitedTabs] = useState<Record<AppTab, boolean>>({
+    chapters: true,
+    labs: false,
+    control: false,
+  });
   const [labTool, setLabTool] = useState<LabTool>('atomic');
   const [isMalzamaFullscreen, setIsMalzamaFullscreen] = useState<boolean>(false);
   const [controlLinks, setControlLinks] = useState<ControlLinkSlot[]>(() => loadControlLinksCache());
@@ -103,6 +117,9 @@ export default function App() {
   const [accessState, setAccessState] = useState<'idle' | 'checking' | 'granted' | 'denied'>('idle');
   const [accessErrorMessage, setAccessErrorMessage] = useState<string | null>(null);
   const [accessVerifyNonce, setAccessVerifyNonce] = useState<number>(0);
+  const [showOnboardingTour, setShowOnboardingTour] = useState<boolean>(
+    () => !hasCompletedOnboardingTour()
+  );
 
   useEffect(() => {
     const unsubAuth = subscribeToAuth((user) => {
@@ -202,17 +219,17 @@ export default function App() {
     lastSeenAnnouncementMs
   );
 
-  const handleMarkAnnouncementsSeen = () => {
+  const handleMarkAnnouncementsSeen = useCallback(() => {
     const latestMs = Math.max(getLatestAnnouncementMs(announcements), Date.now());
     setLastSeenAnnouncementMs(latestMs);
     saveLastSeenAnnouncementMs(latestMs);
-  };
+  }, [announcements]);
 
-  const handleRetryAnnouncements = () => {
+  const handleRetryAnnouncements = useCallback(() => {
     setAnnouncementsError(null);
     setAnnouncementsLoading(true);
     setAnnouncementsRetryNonce((n) => n + 1);
-  };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -225,21 +242,21 @@ export default function App() {
     saveProgressToStorage(progress);
   }, [progress]);
 
-  const handleToggleTheme = () => {
+  const handleToggleTheme = useCallback(() => {
     setProgress((prev) => ({
       ...prev,
       theme: prev.theme === 'dark' ? 'light' : 'dark',
     }));
-  };
+  }, []);
 
-  const handleSelectColorTheme = (colorTheme: ColorThemeId) => {
+  const handleSelectColorTheme = useCallback((colorTheme: ColorThemeId) => {
     setProgress((prev) => ({
       ...prev,
       colorTheme,
     }));
-  };
+  }, []);
 
-  const handleExitMalzamaFullscreen = () => {
+  const handleExitMalzamaFullscreen = useCallback(() => {
     setIsMalzamaFullscreen(false);
     try {
       if (document.fullscreenElement) {
@@ -248,50 +265,84 @@ export default function App() {
     } catch {
       // Ignore browser fullscreen exit errors inside iframes
     }
-  };
+  }, []);
 
-  const handleToggleMalzamaFullscreen = () => {
-    if (isMalzamaFullscreen) {
-      handleExitMalzamaFullscreen();
-      return;
-    }
-    setIsMalzamaFullscreen(true);
-    setActiveTab('chapters');
-    try {
-      void document.documentElement.requestFullscreen?.().catch(() => {});
-    } catch {
-      // Ignore browser fullscreen API restrictions inside iframes
-    }
-  };
+  const handleToggleMalzamaFullscreen = useCallback(() => {
+    setIsMalzamaFullscreen((prev) => {
+      if (prev) {
+        try {
+          if (document.fullscreenElement) {
+            void document.exitFullscreen?.().catch(() => {});
+          }
+        } catch {
+          // Ignore browser fullscreen exit errors inside iframes
+        }
+        return false;
+      }
+      setActiveTab('chapters');
+      try {
+        void document.documentElement.requestFullscreen?.().catch(() => {});
+      } catch {
+        // Ignore browser fullscreen API restrictions inside iframes
+      }
+      return true;
+    });
+  }, []);
 
-  const handleSelectTab = (tab: AppTab) => {
-    if (tab !== 'chapters' && isMalzamaFullscreen) {
-      handleExitMalzamaFullscreen();
-    }
-    setActiveTab(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const handleSelectTab = useCallback(
+    (tab: AppTab) => {
+      if (tab !== 'chapters' && isMalzamaFullscreen) {
+        handleExitMalzamaFullscreen();
+      }
+      setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+      setActiveTab(tab);
+      if (tab !== 'chapters') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    [handleExitMalzamaFullscreen, isMalzamaFullscreen]
+  );
 
-  const handleMalzamaPageChanged = (pageNumber: number, chapterId: number) => {
+  const handleMalzamaPageChanged = useCallback((pageNumber: number, chapterId: number) => {
     setProgress((prev) => ({
       ...prev,
       lastChapterId: chapterId,
       lastMalzamaPage: pageNumber,
     }));
-  };
+  }, []);
 
-  const handleSelectMalzamaAnswer = (questionId: string, option: string) => {
+  const handleSelectMalzamaAnswer = useCallback((questionId: string, option: string) => {
     setProgress((prev) => ({
       ...prev,
       malzamaAnswers: { ...prev.malzamaAnswers, [questionId]: option },
     }));
-  };
+  }, []);
 
-  const handleResetMalzamaPageAnswers = (questionIds: string[]) => {
+  const handleResetMalzamaPageAnswers = useCallback((questionIds: string[]) => {
     setProgress((prev) => resetMalzamaPageAnswers(prev, questionIds));
-  };
+  }, []);
 
   const isAuthenticated = authReady && Boolean(firebaseUser) && accessState === 'granted';
+
+  // Idle-prefetch LabsView chunk after authentication so switching sections is instantaneous
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    const warmChunks = () => {
+      void import('./components/LabsView');
+      void import('./components/MalzamaPageModal');
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warmChunks, { timeout: 1200 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warmChunks, 500);
+    return () => window.clearTimeout(timer);
+  }, [isAuthenticated]);
+
   const isChaptersFullscreen = isAuthenticated && isMalzamaFullscreen && activeTab === 'chapters';
   const ambientMesh = AMBIENT_MESH_STYLES[progress.colorTheme] ?? AMBIENT_MESH_STYLES.sky;
 
@@ -357,18 +408,26 @@ export default function App() {
                   : 'flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 pt-5 pb-24 md:pb-12'
               }
             >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={activeTab}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className={activeTab === 'chapters' ? 'flex-1 min-h-0 flex flex-col' : undefined}
+              {visitedTabs.chapters && (
+                <div
+                  className={
+                    activeTab === 'chapters'
+                      ? 'flex-1 min-h-0 flex flex-col'
+                      : 'hidden'
+                  }
                 >
-                  {activeTab === 'chapters' && (
+                  <Suspense
+                    fallback={
+                      <div className="flex-1 flex items-center justify-center p-6">
+                        <div className="glass-panel rounded-2xl px-6 py-4 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          جارٍ فتح الملزمة...
+                        </div>
+                      </div>
+                    }
+                  >
                     <ChaptersView
                       initialPageNumber={progress.lastMalzamaPage}
+                      isActive={activeTab === 'chapters'}
                       malzamaAnswers={progress.malzamaAnswers}
                       controlLinks={controlLinks}
                       announcements={announcements}
@@ -384,54 +443,58 @@ export default function App() {
                       onSelectMalzamaAnswer={handleSelectMalzamaAnswer}
                       onResetMalzamaPageAnswers={handleResetMalzamaPageAnswers}
                     />
-                  )}
+                  </Suspense>
+                </div>
+              )}
 
-                  {activeTab === 'labs' && (
-                    <Suspense
-                      fallback={
-                        <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600 dark:text-slate-300">
-                          جارٍ فتح المختبر...
-                        </div>
-                      }
-                    >
-                      <LabsView
-                        key={`lab-${labTool}`}
-                        initialTool={labTool}
-                        onSelectTool={setLabTool}
-                      />
-                    </Suspense>
-                  )}
+              {visitedTabs.labs && (
+                <div className={activeTab === 'labs' ? undefined : 'hidden'}>
+                  <Suspense
+                    fallback={
+                      <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600 dark:text-slate-300">
+                        جارٍ فتح المختبر...
+                      </div>
+                    }
+                  >
+                    <LabsView
+                      key={`lab-${labTool}`}
+                      initialTool={labTool}
+                      onSelectTool={setLabTool}
+                    />
+                  </Suspense>
+                </div>
+              )}
 
-                  {activeTab === 'control' && (
-                    <Suspense
-                      fallback={
-                        <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600 dark:text-slate-300">
-                          جارٍ فتح قسم التحكم...
-                        </div>
-                      }
-                    >
-                      <ControlPanelView
-                        links={controlLinks}
-                        announcements={announcements}
-                        authToken={controlAuthToken}
-                        firebaseUser={firebaseUser}
-                        isDark={progress.theme === 'dark'}
-                        onToggleTheme={handleToggleTheme}
-                        colorTheme={progress.colorTheme}
-                        onSelectColorTheme={handleSelectColorTheme}
-                        isFullscreenMode={isMalzamaFullscreen}
-                        onToggleFullscreen={handleToggleMalzamaFullscreen}
-                        onAuthenticated={setControlAuthToken}
-                        onLogout={() => setControlAuthToken(null)}
-                        onLinksUpdated={(updated) => {
-                          setControlLinks(updated);
-                          saveControlLinksCache(updated);
-                        }}
-                      />
-                    </Suspense>
-                  )}
-                </motion.div>
-              </AnimatePresence>
+              {visitedTabs.control && (
+                <div className={activeTab === 'control' ? undefined : 'hidden'}>
+                  <Suspense
+                    fallback={
+                      <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600 dark:text-slate-300">
+                        جارٍ فتح قسم التحكم...
+                      </div>
+                    }
+                  >
+                    <ControlPanelView
+                      links={controlLinks}
+                      announcements={announcements}
+                      authToken={controlAuthToken}
+                      firebaseUser={firebaseUser}
+                      isDark={progress.theme === 'dark'}
+                      onToggleTheme={handleToggleTheme}
+                      colorTheme={progress.colorTheme}
+                      onSelectColorTheme={handleSelectColorTheme}
+                      isFullscreenMode={isMalzamaFullscreen}
+                      onToggleFullscreen={handleToggleMalzamaFullscreen}
+                      onAuthenticated={setControlAuthToken}
+                      onLogout={() => setControlAuthToken(null)}
+                      onLinksUpdated={(updated) => {
+                        setControlLinks(updated);
+                        saveControlLinksCache(updated);
+                      }}
+                    />
+                  </Suspense>
+                </div>
+              )}
             </main>
 
             {activeTab === 'labs' && (
@@ -443,6 +506,19 @@ export default function App() {
         )}
 
         {!isChaptersFullscreen && <OfflineIndicator />}
+        {isAuthenticated &&
+          activeTab === 'chapters' &&
+          !isChaptersFullscreen &&
+          showOnboardingTour && (
+            <Suspense fallback={null}>
+              <OnboardingTour
+                onComplete={() => {
+                  markOnboardingTourCompleted();
+                  setShowOnboardingTour(false);
+                }}
+              />
+            </Suspense>
+          )}
       </div>
     </MotionConfig>
   );

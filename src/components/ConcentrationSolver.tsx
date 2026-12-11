@@ -27,6 +27,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
   const [densityVal, setDensityVal] = useState<string>('1.03');
   const [densityTargetMode, setDensityTargetMode] = useState<'find_percent' | 'find_mass'>('find_percent');
   const [knownPctVal, setKnownPctVal] = useState<string>('8.5');
+  const [percentVal, setPercentVal] = useState<string>('');
 
   const result = useMemo(() => {
     const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
@@ -35,6 +36,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
         type: mode,
         soluteValue: num(soluteVal),
         solventValue: num(solventVal),
+        knownPercent: num(percentVal),
       });
     }
     if (mode === 'concentration_gl') {
@@ -52,13 +54,14 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
       soluteValue: densityTargetMode === 'find_percent' ? num(soluteVal) : undefined,
       knownMassPercent: densityTargetMode === 'find_mass' ? num(knownPctVal) : undefined,
     });
-  }, [mode, soluteVal, solventVal, solutionVol, volUnit, densityVal, densityTargetMode, knownPctVal]);
+  }, [mode, soluteVal, solventVal, percentVal, solutionVol, volUnit, densityVal, densityTargetMode, knownPctVal]);
 
   const loadPreset = React.useCallback((preset: ConcentrationPresetKey) => {
     if (preset === 'ex4_1') {
       setMode('mass_percent');
       setSoluteVal('15.3');
       setSolventVal('155');
+      setPercentVal('');
     } else if (preset === 'ex4_4') {
       setMode('density_mass_percent');
       setDensityTargetMode('find_percent');
@@ -171,7 +174,8 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
                 step="any"
                 value={soluteVal}
                 onChange={(e) => setSoluteVal(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 font-formula text-sm focus:outline-2 focus:outline-sky-600"
+                placeholder="اتركه فارغاً للمجهول"
+                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm focus:outline-2 focus:outline-sky-600"
               />
             </div>
             <div>
@@ -184,7 +188,22 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
                 step="any"
                 value={solventVal}
                 onChange={(e) => setSolventVal(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 font-formula text-sm focus:outline-2 focus:outline-sky-600"
+                placeholder="اتركه فارغاً للمجهول"
+                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm focus:outline-2 focus:outline-sky-600"
+              />
+            </div>
+            <div>
+              <label htmlFor="ch4-percent" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {mode === 'mass_percent' ? 'النسبة المئوية الكتلية (%)' : 'النسبة المئوية الحجمية (%)'}
+              </label>
+              <input
+                id="ch4-percent"
+                type="number"
+                step="any"
+                value={percentVal}
+                onChange={(e) => setPercentVal(e.target.value)}
+                placeholder="اتركها فارغة للمجهولة"
+                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm focus:outline-2 focus:outline-sky-600"
               />
             </div>
           </>
