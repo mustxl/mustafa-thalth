@@ -150,7 +150,7 @@ export const LabsView: React.FC<LabsViewProps> = ({ initialTool = 'atomic', onSe
       <section className="rounded-2xl glass-panel p-4 md:p-6 space-y-4 min-w-0">
         <div className="space-y-1">
           <h1 className="font-display text-lg md:text-2xl font-bold text-slate-900 dark:text-slate-100">
-            المختبر التفاعلي: الفصل الأول والفصل الرابع
+            قسم المسائل: الفصل الأول والفصل الرابع
           </h1>
           <p className="text-xs md:text-sm text-slate-600 dark:text-slate-400">
             حل تمارين الترتيب الإلكتروني للفصل الأول وحل مسائل التركيز والكثافة للفصل الرابع بالخطوات الوزارية

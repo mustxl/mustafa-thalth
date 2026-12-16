@@ -89,7 +89,7 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
             max={20}
             value={inputText}
             onChange={(e) => handleNumberChange(e.target.value)}
-            className="w-20 min-h-[44px] px-3 py-1.5 rounded-lg glass-input text-slate-900 dark:text-slate-100 font-formula font-bold text-center text-base sm:text-lg focus:outline-2 focus:outline-sky-600"
+            className="w-20 min-h-[44px] px-3 py-1.5 rounded-lg border-2 border-sky-500/85 dark:border-sky-400/80 bg-sky-50/80 dark:bg-sky-950/45 text-slate-900 dark:text-slate-100 font-formula font-bold text-center text-base sm:text-lg shadow-xs transition-colors focus:outline-none focus:border-sky-600 dark:focus:border-sky-300 focus:ring-2 focus:ring-sky-500/35"
           />
         </div>
       </div>

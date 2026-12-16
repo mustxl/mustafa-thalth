@@ -1,7 +1,9 @@
 export const ADMIN_EMAIL = 'm2012811@gmail.com';
 export const STUDENT_PORTAL_URL = 'https://mustafa-thalth.vercel.app';
+export const PURCHASE_CODE_WHATSAPP_URL = 'https://wa.me/ran_st';
 export const DEVICE_ID_STORAGE_KEY = 'chem3_device_id_v1';
 export const PENDING_CODE_SESSION_KEY = 'chem3_pending_access_code_v1';
+export const SKIPPED_CODE_UID_SESSION_KEY = 'chem3_skipped_code_uid_v1';
 
 export const ACCESS_CODE_REGEX = /^[A-Z0-9_-]{4,64}$/;
 export const DEVICE_ID_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
@@ -212,3 +214,68 @@ export function evaluateAccessCodeForUser(
     message: 'هذا الرابط مستعمل ومرتبط مسبقاً بحساب وجهاز آخر ولا يمكن مشاركته',
   };
 }
+
+interface MinimalSessionStorage {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
+
+let memorySkippedUidFallback: string | null = null;
+
+function resolveSkipStorage(explicit?: MinimalSessionStorage | null): MinimalSessionStorage | null {
+  if (explicit) return explicit;
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function hasSkippedCodeForUid(
+  uid: string | null | undefined,
+  explicitStorage?: MinimalSessionStorage | null
+): boolean {
+  const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+  if (!cleanUid) return false;
+  const store = resolveSkipStorage(explicitStorage);
+  if (!store) {
+    return memorySkippedUidFallback === cleanUid;
+  }
+  try {
+    return store.getItem(SKIPPED_CODE_UID_SESSION_KEY) === cleanUid;
+  } catch {
+    return memorySkippedUidFallback === cleanUid;
+  }
+}
+
+export function markSkippedCodeForUid(
+  uid: string | null | undefined,
+  explicitStorage?: MinimalSessionStorage | null
+): void {
+  const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+  if (!cleanUid) return;
+  memorySkippedUidFallback = cleanUid;
+  const store = resolveSkipStorage(explicitStorage);
+  if (!store) return;
+  try {
+    store.setItem(SKIPPED_CODE_UID_SESSION_KEY, cleanUid);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function clearSkippedCodeForUid(
+  explicitStorage?: MinimalSessionStorage | null
+): void {
+  memorySkippedUidFallback = null;
+  const store = resolveSkipStorage(explicitStorage);
+  if (!store) return;
+  try {
+    store.removeItem(SKIPPED_CODE_UID_SESSION_KEY);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { MotionConfig } from 'motion/react';
+import { BookOpen, FileText } from 'lucide-react';
 import { HeaderNav, type AppTab } from './components/HeaderNav';
 import type { LabTool } from './components/LabsView';
 import { AuthGateView } from './components/AuthGateView';
@@ -18,6 +19,9 @@ const ControlPanelView = lazy(() =>
 const OnboardingTour = lazy(() =>
   import('./components/OnboardingTour').then((mod) => ({ default: mod.OnboardingTour }))
 );
+const UnlockCodeModal = lazy(() =>
+  import('./components/UnlockCodeModal').then((mod) => ({ default: mod.UnlockCodeModal }))
+);
 import {
   hasCompletedOnboardingTour,
   markOnboardingTourCompleted,
@@ -32,7 +36,10 @@ import {
 } from './firebase';
 import {
   captureAccessCodeFromUrl,
+  clearSkippedCodeForUid,
   getOrCreateDeviceId,
+  hasSkippedCodeForUid,
+  markSkippedCodeForUid,
   setPendingSessionCode,
 } from './utils/accessCodes';
 import {
@@ -91,6 +98,7 @@ export default function App() {
   const [visitedTabs, setVisitedTabs] = useState<Record<AppTab, boolean>>({
     chapters: true,
     labs: false,
+    kalamiyat: false,
     control: false,
   });
   const [labTool, setLabTool] = useState<LabTool>('atomic');
@@ -114,9 +122,18 @@ export default function App() {
   const [pendingAccessCode, setPendingAccessCode] = useState<string | null>(() =>
     captureAccessCodeFromUrl()
   );
-  const [accessState, setAccessState] = useState<'idle' | 'checking' | 'granted' | 'denied'>('idle');
+  const [accessState, setAccessState] = useState<
+    'idle' | 'checking' | 'granted' | 'limited' | 'denied'
+  >('idle');
   const [accessErrorMessage, setAccessErrorMessage] = useState<string | null>(null);
   const [accessVerifyNonce, setAccessVerifyNonce] = useState<number>(0);
+  const [unlockModalState, setUnlockModalState] = useState<{
+    title: string;
+    pendingTab?: AppTab;
+  } | null>(null);
+  const [isChaptersBottomNavVisible, setIsChaptersBottomNavVisible] = useState<boolean>(true);
+  const [bottomNavInteractionNonce, setBottomNavInteractionNonce] = useState<number>(0);
+  const [isChaptersModalOpen, setIsChaptersModalOpen] = useState<boolean>(false);
   const [showOnboardingTour, setShowOnboardingTour] = useState<boolean>(
     () => !hasCompletedOnboardingTour()
   );
@@ -130,6 +147,9 @@ export default function App() {
         setIsMalzamaFullscreen(false);
         setAccessState('idle');
         setAccessErrorMessage(null);
+        setUnlockModalState(null);
+        setActiveTab('chapters');
+        clearSkippedCodeForUid();
         setPendingSessionCode(null);
         setPendingAccessCode(captureAccessCodeFromUrl());
       }
@@ -150,6 +170,7 @@ export default function App() {
         const result = await verifyAndBindStudentAccess(firebaseUser, pendingAccessCode, deviceId);
         if (cancelled) return;
         if (result.ok) {
+          clearSkippedCodeForUid();
           setAccessState('granted');
           setAccessErrorMessage(null);
           setPendingAccessCode(null);
@@ -162,6 +183,13 @@ export default function App() {
               // Ignore history API restrictions
             }
           }
+        } else if (
+          result.reason === 'code_required' &&
+          !pendingAccessCode &&
+          hasSkippedCodeForUid(firebaseUser.uid)
+        ) {
+          setAccessState('limited');
+          setAccessErrorMessage(null);
         } else {
           setAccessState('denied');
           setAccessErrorMessage(result.message);
@@ -180,7 +208,9 @@ export default function App() {
   }, [authReady, firebaseUser, deviceId, accessVerifyNonce]);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser || accessState !== 'granted') return;
+    if (!authReady || !firebaseUser || (accessState !== 'granted' && accessState !== 'limited')) {
+      return;
+    }
     const unsubLinks = subscribeToControlLinks(
       (cloudLinks) => {
         setControlLinks(cloudLinks);
@@ -280,6 +310,8 @@ export default function App() {
         return false;
       }
       setActiveTab('chapters');
+      setIsChaptersBottomNavVisible(true);
+      setBottomNavInteractionNonce((n) => n + 1);
       try {
         void document.documentElement.requestFullscreen?.().catch(() => {});
       } catch {
@@ -289,10 +321,108 @@ export default function App() {
     });
   }, []);
 
+  const isLimitedAccess = authReady && Boolean(firebaseUser) && accessState === 'limited';
+  const isAppEntered =
+    authReady && Boolean(firebaseUser) && (accessState === 'granted' || accessState === 'limited');
+
+  const handleRevealBottomNav = useCallback(() => {
+    setIsChaptersBottomNavVisible(true);
+    setBottomNavInteractionNonce((n) => n + 1);
+  }, []);
+
+  const handleToggleBottomNav = useCallback(() => {
+    setIsChaptersBottomNavVisible((prev) => !prev);
+    setBottomNavInteractionNonce((n) => n + 1);
+  }, []);
+
+  // Auto-hide bottom navigation controls in the Malzama section after 3 seconds of inactivity
+  useEffect(() => {
+    if (
+      !isAppEntered ||
+      activeTab !== 'chapters' ||
+      !isChaptersBottomNavVisible ||
+      showOnboardingTour ||
+      Boolean(unlockModalState) ||
+      isChaptersModalOpen
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsChaptersBottomNavVisible(false);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [
+    isAppEntered,
+    activeTab,
+    isChaptersBottomNavVisible,
+    bottomNavInteractionNonce,
+    showOnboardingTour,
+    unlockModalState,
+    isChaptersModalOpen,
+  ]);
+
+  const handleSkipCode = useCallback(() => {
+    if (!firebaseUser) return;
+    setPendingSessionCode(null);
+    setPendingAccessCode(null);
+    setAccessErrorMessage(null);
+    markSkippedCodeForUid(firebaseUser.uid);
+    setAccessState('limited');
+    setActiveTab('chapters');
+    setIsChaptersBottomNavVisible(true);
+    setBottomNavInteractionNonce((n) => n + 1);
+  }, [firebaseUser]);
+
+  const handleRequestUnlock = useCallback((featureTitle: string, pendingTab?: AppTab) => {
+    setUnlockModalState({ title: featureTitle, pendingTab });
+  }, []);
+
+  const handleSubmitUnlockCode = useCallback(
+    async (candidateCode: string): Promise<string | null> => {
+      if (!firebaseUser) {
+        return 'يرجى تسجيل الدخول أولاً.';
+      }
+      try {
+        const result = await verifyAndBindStudentAccess(firebaseUser, candidateCode, deviceId);
+        if (result.ok) {
+          clearSkippedCodeForUid();
+          setPendingSessionCode(null);
+          setPendingAccessCode(null);
+          setAccessErrorMessage(null);
+          setAccessState('granted');
+          const nextTab = unlockModalState?.pendingTab;
+          setUnlockModalState(null);
+          if (nextTab) {
+            setVisitedTabs((prev) => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
+            setActiveTab(nextTab);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }
+          return null;
+        }
+        return result.message;
+      } catch {
+        return 'تعذر التحقق من الكود حالياً. تحقق من الاتصال بالإنترنت وحاول مجدداً.';
+      }
+    },
+    [deviceId, firebaseUser, unlockModalState]
+  );
+
   const handleSelectTab = useCallback(
     (tab: AppTab) => {
+      if (isLimitedAccess && tab === 'labs') {
+        handleRequestUnlock('قسم المسائل مقفل', 'labs');
+        return;
+      }
+      if (isLimitedAccess && tab === 'kalamiyat') {
+        handleRequestUnlock('قسم الكلاميات مقفل', 'kalamiyat');
+        return;
+      }
       if (tab !== 'chapters' && isMalzamaFullscreen) {
         handleExitMalzamaFullscreen();
+      }
+      if (tab === 'chapters') {
+        setIsChaptersBottomNavVisible(true);
+        setBottomNavInteractionNonce((n) => n + 1);
       }
       setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
       setActiveTab(tab);
@@ -300,7 +430,7 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
-    [handleExitMalzamaFullscreen, isMalzamaFullscreen]
+    [handleExitMalzamaFullscreen, handleRequestUnlock, isLimitedAccess, isMalzamaFullscreen]
   );
 
   const handleMalzamaPageChanged = useCallback((pageNumber: number, chapterId: number) => {
@@ -322,11 +452,9 @@ export default function App() {
     setProgress((prev) => resetMalzamaPageAnswers(prev, questionIds));
   }, []);
 
-  const isAuthenticated = authReady && Boolean(firebaseUser) && accessState === 'granted';
-
-  // Idle-prefetch LabsView chunk after authentication so switching sections is instantaneous
+  // Idle-prefetch LabsView chunk for full-access students
   useEffect(() => {
-    if (!isAuthenticated || typeof window === 'undefined') return;
+    if (!isAppEntered || isLimitedAccess || typeof window === 'undefined') return;
     const warmChunks = () => {
       void import('./components/LabsView');
       void import('./components/MalzamaPageModal');
@@ -341,16 +469,18 @@ export default function App() {
     }
     const timer = window.setTimeout(warmChunks, 500);
     return () => window.clearTimeout(timer);
-  }, [isAuthenticated]);
+  }, [isAppEntered, isLimitedAccess]);
 
-  const isChaptersFullscreen = isAuthenticated && isMalzamaFullscreen && activeTab === 'chapters';
+  const isChaptersFullscreen = isAppEntered && isMalzamaFullscreen && activeTab === 'chapters';
+  const isMobileNavHidden =
+    isAppEntered && activeTab === 'chapters' && !isChaptersBottomNavVisible;
   const ambientMesh = AMBIENT_MESH_STYLES[progress.colorTheme] ?? AMBIENT_MESH_STYLES.sky;
 
   return (
     <MotionConfig reducedMotion="user">
       <div
         className={`relative text-slate-900 dark:text-slate-100 flex flex-col ${
-          isAuthenticated && activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen overflow-x-clip'
+          isAppEntered && activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen overflow-x-clip'
         }`}
       >
         {/* Ambient Translucent Canvas Mesh for Glassmorphism */}
@@ -380,7 +510,7 @@ export default function App() {
               </p>
             </div>
           </main>
-        ) : !firebaseUser || accessState !== 'granted' ? (
+        ) : !isAppEntered ? (
           <AuthGateView
             pendingCode={pendingAccessCode}
             onPendingCodeChange={setPendingAccessCode}
@@ -393,12 +523,19 @@ export default function App() {
               }
               setAccessVerifyNonce((n) => n + 1);
             }}
+            onSkipCode={handleSkipCode}
             onSignOutUser={signOutUser}
           />
         ) : (
           <>
             {!isChaptersFullscreen && (
-              <HeaderNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+              <HeaderNav
+                activeTab={activeTab}
+                onSelectTab={handleSelectTab}
+                isLimitedAccess={isLimitedAccess}
+                isMobileNavHidden={isMobileNavHidden}
+                onMobileNavInteraction={handleRevealBottomNav}
+              />
             )}
 
             <main
@@ -428,6 +565,12 @@ export default function App() {
                     <ChaptersView
                       initialPageNumber={progress.lastMalzamaPage}
                       isActive={activeTab === 'chapters'}
+                      isLimitedAccess={isLimitedAccess}
+                      onRequestUnlock={(feature) => handleRequestUnlock(feature)}
+                      isBottomNavVisible={isChaptersBottomNavVisible}
+                      onRevealBottomNav={handleRevealBottomNav}
+                      onToggleBottomNav={handleToggleBottomNav}
+                      onModalOpenChange={setIsChaptersModalOpen}
                       malzamaAnswers={progress.malzamaAnswers}
                       controlLinks={controlLinks}
                       announcements={announcements}
@@ -435,6 +578,7 @@ export default function App() {
                       announcementsError={announcementsError}
                       isOffline={!isOnline}
                       isFullscreenMode={isChaptersFullscreen}
+                      onEnterFullscreen={handleToggleMalzamaFullscreen}
                       onExitFullscreen={handleExitMalzamaFullscreen}
                       onRetryAnnouncements={handleRetryAnnouncements}
                       unreadAnnouncementsCount={unreadAnnouncementsCount}
@@ -447,12 +591,12 @@ export default function App() {
                 </div>
               )}
 
-              {visitedTabs.labs && (
+              {visitedTabs.labs && !isLimitedAccess && (
                 <div className={activeTab === 'labs' ? undefined : 'hidden'}>
                   <Suspense
                     fallback={
                       <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600 dark:text-slate-300">
-                        جارٍ فتح المختبر...
+                        جارٍ فتح قسم المسائل...
                       </div>
                     }
                   >
@@ -462,6 +606,41 @@ export default function App() {
                       onSelectTool={setLabTool}
                     />
                   </Suspense>
+                </div>
+              )}
+
+              {visitedTabs.kalamiyat && !isLimitedAccess && (
+                <div className={activeTab === 'kalamiyat' ? undefined : 'hidden'}>
+                  <section
+                    aria-label="قسم الكلاميات"
+                    data-testid="kalamiyat-coming-soon"
+                    className="max-w-xl mx-auto py-8"
+                  >
+                    <div className="glass-panel rounded-2xl p-6 sm:p-8 text-center space-y-4">
+                      <div className="w-14 h-14 mx-auto rounded-2xl theme-badge-soft flex items-center justify-center">
+                        <FileText className="w-7 h-7" />
+                      </div>
+                      <div className="space-y-2">
+                        <span className="inline-block px-3 py-1 rounded-full theme-badge-soft text-xs font-extrabold">
+                          قريباً
+                        </span>
+                        <h1 className="font-display text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+                          قسم الكلاميات
+                        </h1>
+                        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                          نعمل حالياً على تجهيز قسم الكلاميات (التعاريف والتعاليل والمقارنات الوزارية) ليكون متاحاً لكم قريباً.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('chapters')}
+                        className="min-h-[44px] px-5 py-2.5 rounded-xl theme-btn-primary text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98]"
+                      >
+                        <BookOpen className="w-4 h-4" />
+                        <span>العودة إلى الملزمة</span>
+                      </button>
+                    </div>
+                  </section>
                 </div>
               )}
 
@@ -479,6 +658,8 @@ export default function App() {
                       announcements={announcements}
                       authToken={controlAuthToken}
                       firebaseUser={firebaseUser}
+                      isLimitedAccess={isLimitedAccess}
+                      onRequestUnlock={(feature) => handleRequestUnlock(feature)}
                       isDark={progress.theme === 'dark'}
                       onToggleTheme={handleToggleTheme}
                       colorTheme={progress.colorTheme}
@@ -497,16 +678,28 @@ export default function App() {
               )}
             </main>
 
-            {activeTab === 'labs' && (
+            {activeTab === 'labs' && !isLimitedAccess && (
               <footer className="hidden md:block border-t glass-nav py-4 text-center text-xs text-slate-600 dark:text-slate-300">
-                ملزمة الكيمياء الثالث — المختبر التفاعلي وحل تمارين الفصل الأول ومسائل الفصل الرابع
+                ملزمة الكيمياء الثالث — قسم المسائل وحل تمارين الفصل الأول ومسائل الفصل الرابع
               </footer>
             )}
           </>
         )}
 
         {!isChaptersFullscreen && <OfflineIndicator />}
-        {isAuthenticated &&
+
+        {unlockModalState && (
+          <Suspense fallback={null}>
+            <UnlockCodeModal
+              isOpen={Boolean(unlockModalState)}
+              lockedFeatureTitle={unlockModalState.title}
+              onClose={() => setUnlockModalState(null)}
+              onSubmitCode={handleSubmitUnlockCode}
+            />
+          </Suspense>
+        )}
+
+        {isAppEntered &&
           activeTab === 'chapters' &&
           !isChaptersFullscreen &&
           showOnboardingTour && (

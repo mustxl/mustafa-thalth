@@ -71,6 +71,8 @@ interface ControlPanelViewProps {
   announcements?: ChannelAnnouncement[];
   authToken: string | null;
   firebaseUser: User | null;
+  isLimitedAccess?: boolean;
+  onRequestUnlock?: (featureTitle: string) => void;
   isDark: boolean;
   onToggleTheme: () => void;
   colorTheme: ColorThemeId;
@@ -188,6 +190,8 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
   announcements = [],
   authToken,
   firebaseUser,
+  isLimitedAccess = false,
+  onRequestUnlock,
   isDark,
   onToggleTheme,
   colorTheme,
@@ -670,42 +674,65 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       </div>
 
       {firebaseUser ? (
-        <div className="rounded-xl glass-subtle p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {firebaseUser.photoURL && !avatarFailed ? (
-              <img
-                src={firebaseUser.photoURL}
-                alt={firebaseUser.displayName ?? 'صورة المستخدم'}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-11 h-11 rounded-full object-cover border border-white/70 dark:border-white/15 shrink-0"
-              />
-            ) : (
-              <div className="w-11 h-11 rounded-full theme-badge-soft font-display font-bold text-base flex items-center justify-center shrink-0">
-                {(firebaseUser.displayName || firebaseUser.email || 'م').slice(0, 1).toUpperCase()}
+        <div className="space-y-3">
+          <div className="rounded-xl glass-subtle p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {firebaseUser.photoURL && !avatarFailed ? (
+                <img
+                  src={firebaseUser.photoURL}
+                  alt={firebaseUser.displayName ?? 'صورة المستخدم'}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="w-11 h-11 rounded-full object-cover border border-white/70 dark:border-white/15 shrink-0"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-full theme-badge-soft font-display font-bold text-base flex items-center justify-center shrink-0">
+                  {(firebaseUser.displayName || firebaseUser.email || 'م').slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                  {firebaseUser.displayName || firebaseUser.email || 'مستخدم مسجّل'}
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
+                  {getProviderArabicLabel(firebaseUser)}
+                  {firebaseUser.email ? ` · ${firebaseUser.email}` : ''}
+                </p>
               </div>
-            )}
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                {firebaseUser.displayName || firebaseUser.email || 'مستخدم مسجّل'}
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
-                {getProviderArabicLabel(firebaseUser)}
-                {firebaseUser.email ? ` · ${firebaseUser.email}` : ''}
-              </p>
             </div>
+
+            <button
+              type="button"
+              disabled={isSigningOutUser}
+              data-testid="student-signout-btn"
+              onClick={() => void handleStudentSignOut()}
+              className="min-h-[44px] px-4 py-2 rounded-xl glass-icon-btn text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>{isSigningOutUser ? 'جارٍ الخروج...' : 'تسجيل الخروج'}</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            disabled={isSigningOutUser}
-            data-testid="student-signout-btn"
-            onClick={() => void handleStudentSignOut()}
-            className="min-h-[44px] px-4 py-2 rounded-xl glass-icon-btn text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 shrink-0 disabled:opacity-60"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>{isSigningOutUser ? 'جارٍ الخروج...' : 'تسجيل الخروج'}</span>
-          </button>
+          {isLimitedAccess && (
+            <div className="rounded-xl bg-amber-500/10 dark:bg-amber-500/12 border border-amber-500/35 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-200">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>أنت تتصفح بوضع «تخطي الكود» (الملزمة فقط).</span>
+              </div>
+              <button
+                type="button"
+                data-testid="control-activate-code-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  onRequestUnlock?.('تفعيل الدخول الكامل');
+                }}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl theme-btn-primary text-xs font-bold inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>إدخال كود التفعيل</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -865,10 +892,19 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
 
       {/* 3 Color Themes Picker */}
       <div className="space-y-2.5" data-testid="control-theme-picker">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
             ثيمات الألوان (3 ثيمات)
           </span>
+          {isLimitedAccess && (
+            <span
+              data-testid="control-themes-locked-badge"
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-400/35 text-[11px] font-bold"
+            >
+              <Lock className="w-3 h-3" />
+              <span>مقفل</span>
+            </span>
+          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {THEME_OPTIONS.map((option) => {
@@ -878,15 +914,21 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                 key={option.id}
                 type="button"
                 data-testid={`theme-option-${option.id}`}
-                aria-pressed={isSelected}
+                aria-pressed={!isLimitedAccess && isSelected}
                 onClick={() => {
                   triggerLightHaptic();
+                  if (isLimitedAccess) {
+                    onRequestUnlock?.('تغيير الثيمات مقفل');
+                    return;
+                  }
                   onSelectColorTheme(option.id);
                 }}
                 className={`min-h-[58px] p-3 rounded-xl text-right flex items-center justify-between gap-2.5 transition-all duration-150 active:scale-[0.98] ${
-                  isSelected
-                    ? 'theme-nav-active shadow-xs'
-                    : 'glass-subtle hover:bg-white/75 dark:hover:bg-slate-800/75'
+                  isLimitedAccess
+                    ? 'glass-subtle opacity-80 hover:opacity-100 hover:bg-white/75 dark:hover:bg-slate-800/75'
+                    : isSelected
+                      ? 'theme-nav-active shadow-xs'
+                      : 'glass-subtle hover:bg-white/75 dark:hover:bg-slate-800/75'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -904,14 +946,20 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
                       {option.name}
                     </span>
                     <span className="block text-[10.5px] text-slate-600 dark:text-slate-400 truncate">
-                      {option.description}
+                      {isLimitedAccess ? 'مقفل — أدخل الكود' : option.description}
                     </span>
                   </div>
                 </div>
-                {isSelected && (
-                  <span className="w-6 h-6 rounded-full theme-btn-primary flex items-center justify-center shrink-0">
-                    <Check className="w-3.5 h-3.5" />
+                {isLimitedAccess ? (
+                  <span className="w-6 h-6 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <Lock className="w-3.5 h-3.5" />
                   </span>
+                ) : (
+                  isSelected && (
+                    <span className="w-6 h-6 rounded-full theme-btn-primary flex items-center justify-center shrink-0">
+                      <Check className="w-3.5 h-3.5" />
+                    </span>
+                  )
                 )}
               </button>
             );

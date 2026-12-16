@@ -175,7 +175,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
                 value={soluteVal}
                 onChange={(e) => setSoluteVal(e.target.value)}
                 placeholder="اتركه فارغاً للمجهول"
-                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm focus:outline-2 focus:outline-sky-600"
+                className="w-full min-h-[44px] px-3 rounded-lg border-2 border-sky-500/85 dark:border-sky-400/80 bg-sky-50/75 dark:bg-sky-950/45 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm shadow-xs transition-colors focus:outline-none focus:border-sky-600 dark:focus:border-sky-300 focus:ring-2 focus:ring-sky-500/35"
               />
             </div>
             <div>
@@ -189,7 +189,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
                 value={solventVal}
                 onChange={(e) => setSolventVal(e.target.value)}
                 placeholder="اتركه فارغاً للمجهول"
-                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm focus:outline-2 focus:outline-sky-600"
+                className="w-full min-h-[44px] px-3 rounded-lg border-2 border-emerald-500/85 dark:border-emerald-400/80 bg-emerald-50/75 dark:bg-emerald-950/45 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm shadow-xs transition-colors focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-300 focus:ring-2 focus:ring-emerald-500/35"
               />
             </div>
             <div>
@@ -203,7 +203,7 @@ export const ConcentrationSolver: React.FC<ConcentrationSolverProps> = ({ extern
                 value={percentVal}
                 onChange={(e) => setPercentVal(e.target.value)}
                 placeholder="اتركها فارغة للمجهولة"
-                className="w-full min-h-[44px] px-3 rounded-lg glass-input text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm focus:outline-2 focus:outline-sky-600"
+                className="w-full min-h-[44px] px-3 rounded-lg border-2 border-amber-500/85 dark:border-amber-400/80 bg-amber-50/75 dark:bg-amber-950/45 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:text-right font-formula text-sm shadow-xs transition-colors focus:outline-none focus:border-amber-600 dark:focus:border-amber-300 focus:ring-2 focus:ring-amber-500/35"
               />
             </div>
           </>

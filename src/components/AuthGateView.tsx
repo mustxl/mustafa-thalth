@@ -15,6 +15,7 @@ import {
   signInWithGoogleUser,
 } from '../firebase';
 import {
+  PURCHASE_CODE_WHATSAPP_URL,
   captureAccessCodeFromUrl,
   isValidAccessCodeFormat,
   normalizeAccessCode,
@@ -29,6 +30,7 @@ interface AuthGateViewProps {
   accessErrorMessage?: string | null;
   isVerifyingAccess?: boolean;
   onVerifyWithCode?: (codeOverride?: string | null) => void;
+  onSkipCode?: () => void;
   onSignOutUser?: () => Promise<void> | void;
 }
 
@@ -39,6 +41,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   accessErrorMessage = null,
   isVerifyingAccess = false,
   onVerifyWithCode,
+  onSkipCode,
   onSignOutUser,
 }) => {
   const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | null>(null);
@@ -177,7 +180,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             </div>
 
             <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-              سجّل دخولك عبر حساب Google أو حساب Apple لفتح صفحات الملزمة التفاعلية، متابعة أسئلتها الوزارية، واستخدام المختبر العلمي.
+              سجّل دخولك عبر حساب Google أو حساب Apple لفتح صفحات الملزمة التفاعلية، متابعة أسئلتها الوزارية، واستخدام قسم المسائل.
             </p>
 
             {/* Captured Link Code Ready Badge */}
@@ -206,7 +209,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1.5">
                 <FlaskConical className="w-4 h-4 theme-text-accent shrink-0" />
-                <span>المختبر التفاعلي</span>
+                <span>قسم المسائل التفاعلي</span>
               </span>
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1.5">
@@ -257,19 +260,49 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   className="w-full min-h-[50px] px-5 py-3 rounded-xl theme-btn-primary text-sm sm:text-base font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 transition-transform active:scale-[0.98]"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{isVerifyingAccess ? 'جارٍ التحقق من الرمز...' : 'تفعيل الدخول للملزمة'}</span>
+                  <span>{isVerifyingAccess ? 'جارٍ التحقق من الرمز...' : 'الدخول بكود لفتح كل المميزات'}</span>
                 </button>
 
-                <button
-                  type="button"
-                  disabled={isSigningOut}
-                  data-testid="gate-signout-switch-btn"
-                  onClick={() => void handleSignOutClick()}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl glass-icon-btn text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>{isSigningOut ? 'جارٍ تسجيل الخروج...' : 'تسجيل الخروج وتبديل الحساب'}</span>
-                </button>
+                {onSkipCode && (
+                  <button
+                    type="button"
+                    disabled={isVerifyingAccess || isSigningOut}
+                    data-testid="gate-skip-code-btn"
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setAuthError(null);
+                      onSkipCode();
+                    }}
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-xl glass-icon-btn border-2 border-[var(--theme-soft-border)] text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center justify-center gap-2 disabled:opacity-60 transition-transform active:scale-[0.98]"
+                  >
+                    <BookOpen className="w-4 h-4 theme-text-accent shrink-0" />
+                    <span>تخطي الكود (تصفح الملزمة فقط)</span>
+                  </button>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <a
+                    href={PURCHASE_CODE_WHATSAPP_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="gate-buy-code-link"
+                    className="min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-transform active:scale-[0.98]"
+                  >
+                    <span aria-hidden="true">🛒</span>
+                    <span>شراء الكود عبر واتساب</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    disabled={isSigningOut}
+                    data-testid="gate-signout-switch-btn"
+                    onClick={() => void handleSignOutClick()}
+                    className="min-h-[46px] px-4 py-2.5 rounded-xl glass-icon-btn text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>{isSigningOut ? 'جارٍ الخروج...' : 'تبديل الحساب'}</span>
+                  </button>
+                </div>
               </form>
             ) : (
               <>

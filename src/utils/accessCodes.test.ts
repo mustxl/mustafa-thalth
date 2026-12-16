@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  PURCHASE_CODE_WHATSAPP_URL,
+  SKIPPED_CODE_UID_SESSION_KEY,
   buildStudentInviteLink,
+  clearSkippedCodeForUid,
   evaluateAccessCodeForUser,
   generateDeviceId,
   generateRandomAccessCode,
+  hasSkippedCodeForUid,
   isAdminEmail,
   isValidAccessCodeFormat,
+  markSkippedCodeForUid,
   normalizeAccessCode,
   type AccessCodeRecord,
 } from './accessCodes.ts';
@@ -26,6 +31,7 @@ test('normalizeAccessCode handles direct codes, whitespace, lowercase, and full 
     'CHEM3-XY99ZT'
   );
   assert.equal(buildStudentInviteLink('chem3-xy99zt'), 'https://mustafa-thalth.vercel.app/?code=CHEM3-XY99ZT');
+  assert.equal(PURCHASE_CODE_WHATSAPP_URL, 'https://wa.me/ran_st');
 });
 
 test('isAdminEmail identifies administrator account case-insensitively', () => {
@@ -108,3 +114,26 @@ test('evaluateAccessCodeForUser activates unused codes, allows matching account+
 
   assert.match(generateDeviceId(), /^dev_[a-zA-Z0-9_-]{8,}$/);
 });
+
+test('skip-code session helpers bind per UID and clear cleanly', () => {
+  const mem = new Map<string, string>();
+  const mockStore = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+  };
+
+  assert.equal(hasSkippedCodeForUid('uid-1', mockStore), false);
+  markSkippedCodeForUid('uid-1', mockStore);
+  assert.equal(mem.get(SKIPPED_CODE_UID_SESSION_KEY), 'uid-1');
+  assert.equal(hasSkippedCodeForUid('uid-1', mockStore), true);
+  assert.equal(hasSkippedCodeForUid('uid-2', mockStore), false);
+
+  clearSkippedCodeForUid(mockStore);
+  assert.equal(hasSkippedCodeForUid('uid-1', mockStore), false);
+});
+
