@@ -350,7 +350,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <div
         className={`relative text-slate-900 dark:text-slate-100 flex flex-col ${
-          isAuthenticated && activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+          isAuthenticated && activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen overflow-x-clip'
         }`}
       >
         {/* Ambient Translucent Canvas Mesh for Glassmorphism */}
@@ -405,7 +405,7 @@ export default function App() {
               className={
                 activeTab === 'chapters'
                   ? 'flex-1 min-h-0 w-full flex flex-col'
-                  : 'flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 pt-5 pb-24 md:pb-12'
+                  : 'flex-1 min-w-0 w-full max-w-6xl mx-auto px-4 md:px-8 pt-5 pb-24 md:pb-12'
               }
             >
               {visitedTabs.chapters && (

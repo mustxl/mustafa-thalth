@@ -765,18 +765,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     []
   );
 
-  const pageImgMaxHeightClass = isFullscreenMode
-    ? 'max-h-[calc(100dvh-1rem)]'
-    : 'max-h-[calc(100dvh-13.8rem)] md:max-h-[calc(100dvh-8.2rem)]';
-
   return (
     <section
-      aria-label="عارض الملزمة بملء الشاشة"
+      aria-label="عارض الملزمة"
       data-testid="malzama-fullscreen-viewer"
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
-      className={`malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center select-none px-0.5 sm:px-2 ${
-        isFullscreenMode ? 'pt-1 pb-1' : 'pt-0.5 pb-[9.4rem] md:pb-[4.3rem]'
+      className={`malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex flex-col select-none ${
+        isFullscreenMode ? 'p-1 sm:p-2' : 'pb-[4.5rem] md:pb-2'
       }`}
     >
       {/* Top-Left Corner Square Exit Button (Visible ONLY in Fullscreen Mode) */}
@@ -797,98 +793,100 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         </button>
       )}
 
-      {/* Top Bar: "أختبر معلوماتك" on Left + Fixed Chat Channel Icon & Up to 4 Control Links on Right */}
+      {/* Row 1: Dedicated Top Reader Bar (Non-Overlapping) */}
       {!isFullscreenMode && (
         <div
           dir="ltr"
-          className="pointer-events-none absolute top-2 left-2 right-2 sm:top-3 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-1.5 sm:gap-2"
+          className="shrink-0 w-full px-2 sm:px-4 pt-1.5 pb-1 z-20"
         >
-          <button
-            type="button"
-            onClick={() => {
-              triggerLightHaptic();
-              setHasLoadedQuestionsModal(true);
-              setIsQuestionsOpen(true);
-            }}
-            aria-label={
-              isCoverPage
-                ? 'أختبر معلوماتك — فهرس الفصول'
-                : `أختبر معلوماتك — أسئلة صفحة ${currentPageNum}`
-            }
-            data-testid="malzama-top-questions-btn"
-            className="pointer-events-auto relative min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl glass-icon-btn theme-text-accent text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"
-          >
-            <span>أختبر معلوماتك</span>
-            {totalQuestionsForBadge > 0 && (
-              <span className="sr-only">({totalQuestionsForBadge} سؤال)</span>
-            )}
-          </button>
-
-          <div
-            data-testid="malzama-top-links"
-            className="pointer-events-auto flex items-center gap-1 sm:gap-2"
-          >
-            {/* Fixed Channel Chat Icon (Always Visible Even With Zero Quick Links) */}
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-1.5 sm:gap-3 rounded-2xl glass-nav border px-2 py-1 shadow-xs">
             <button
               type="button"
               onClick={() => {
                 triggerLightHaptic();
-                setHasLoadedChannelModal(true);
-                setIsChannelOpen(true);
-                onMarkAnnouncementsSeen?.();
+                setHasLoadedQuestionsModal(true);
+                setIsQuestionsOpen(true);
               }}
-              data-testid="malzama-chat-btn"
               aria-label={
-                unreadAnnouncementsCount > 0
-                  ? `قناة الإشعارات — ${unreadAnnouncementsCount} إشعار جديد`
-                  : 'قناة الإشعارات'
+                isCoverPage
+                  ? 'أختبر معلوماتك — فهرس الفصول'
+                  : `أختبر معلوماتك — أسئلة صفحة ${currentPageNum}`
               }
-              className="min-h-[44px] h-11 min-w-[44px] sm:min-w-[48px] px-2 rounded-xl glass-icon-btn flex items-center justify-center gap-1 text-slate-800 dark:text-slate-100 transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] shrink-0"
+              data-testid="malzama-top-questions-btn"
+              className="min-h-[44px] px-2.5 sm:px-3.5 py-1.5 rounded-xl theme-btn-primary text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 flex items-center justify-center shadow-xs transition-transform duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"
             >
-              <span aria-hidden="true" className="text-base sm:text-lg leading-none">
-                💬
-              </span>
-              {unreadAnnouncementsCount > 0 && (
-                <span
-                  data-testid="malzama-chat-unread"
-                  className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold tabular-nums flex items-center justify-center leading-none shadow-xs"
-                >
-                  {unreadAnnouncementsCount}
-                </span>
+              <span>أختبر معلوماتك</span>
+              {totalQuestionsForBadge > 0 && (
+                <span className="sr-only">({totalQuestionsForBadge} سؤال)</span>
               )}
             </button>
 
-            {controlLinks.slice(0, 4).map((slot) => {
-              const safeUrl = sanitizeHttpUrl(slot.url);
-              if (!safeUrl) return null;
-              return (
-                <a
-                  key={slot.id}
-                  href={safeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid={`malzama-top-link-${slot.id}`}
-                  aria-label={`رابط ${slot.id}`}
-                  className="w-11 h-11 sm:w-12 sm:h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] shrink-0"
-                >
-                  {slot.iconDataUrl ? (
-                    <img
-                      src={slot.iconDataUrl}
-                      alt={`أيقونة الرابط ${slot.id}`}
-                      draggable={false}
-                      className="w-full h-full object-cover rounded-[10px]"
-                    />
-                  ) : (
-                    <ExternalLink className="w-4 h-4 theme-text-accent" />
-                  )}
-                </a>
-              );
-            })}
+            <div
+              data-testid="malzama-top-links"
+              className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar"
+            >
+              {/* Fixed Channel Chat Icon (Always Visible Even With Zero Quick Links) */}
+              <button
+                type="button"
+                onClick={() => {
+                  triggerLightHaptic();
+                  setHasLoadedChannelModal(true);
+                  setIsChannelOpen(true);
+                  onMarkAnnouncementsSeen?.();
+                }}
+                data-testid="malzama-chat-btn"
+                aria-label={
+                  unreadAnnouncementsCount > 0
+                    ? `قناة الإشعارات — ${unreadAnnouncementsCount} إشعار جديد`
+                    : 'قناة الإشعارات'
+                }
+                className="min-h-[44px] h-11 min-w-[44px] px-2 rounded-xl glass-icon-btn flex items-center justify-center gap-1 text-slate-800 dark:text-slate-100 transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] shrink-0"
+              >
+                <span aria-hidden="true" className="text-base sm:text-lg leading-none">
+                  💬
+                </span>
+                {unreadAnnouncementsCount > 0 && (
+                  <span
+                    data-testid="malzama-chat-unread"
+                    className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold tabular-nums flex items-center justify-center leading-none shadow-xs"
+                  >
+                    {unreadAnnouncementsCount}
+                  </span>
+                )}
+              </button>
+
+              {controlLinks.slice(0, 4).map((slot) => {
+                const safeUrl = sanitizeHttpUrl(slot.url);
+                if (!safeUrl) return null;
+                return (
+                  <a
+                    key={slot.id}
+                    href={safeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid={`malzama-top-link-${slot.id}`}
+                    aria-label={`رابط ${slot.id}`}
+                    className="w-11 h-11 rounded-xl glass-icon-btn overflow-hidden p-0.5 flex items-center justify-center transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] shrink-0"
+                  >
+                    {slot.iconDataUrl ? (
+                      <img
+                        src={slot.iconDataUrl}
+                        alt={`أيقونة الرابط ${slot.id}`}
+                        draggable={false}
+                        className="w-full h-full object-cover rounded-[10px]"
+                      />
+                    ) : (
+                      <ExternalLink className="w-4 h-4 theme-text-accent" />
+                    )}
+                  </a>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Interactive Finger-Tracked 3D Book Stage — Maximized Full-Screen Size */}
+      {/* Row 2: Interactive Finger-Tracked 3D Book Stage (Exact Viewport Containment) */}
       <div
         ref={stageRef}
         data-testid="malzama-book-stage"
@@ -897,16 +895,16 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         onPointerUp={(e) => finishPointerDrag(e, false)}
         onPointerCancel={(e) => finishPointerDrag(e, true)}
         style={{ perspective: '1650px', touchAction: 'none' }}
-        className="relative w-full h-full min-h-0 flex items-center justify-center cursor-grab active:cursor-grabbing"
+        className="relative flex-1 min-h-0 w-full cursor-grab active:cursor-grabbing"
       >
         <div
-          className="relative w-full h-full min-h-0 flex items-center justify-center"
-          style={{ transformStyle: 'preserve-3d' }}
+          className="absolute inset-y-1 inset-x-1.5 sm:inset-x-4 flex items-center justify-center"
+          style={{ containerType: 'size', transformStyle: 'preserve-3d' }}
         >
           {/* Base / Underlying Page Stack (Zero src-swap flash) */}
           <div
             data-testid="malzama-original-page"
-            className="relative w-full h-full min-h-0 flex items-center justify-center"
+            className="relative w-full h-full flex items-center justify-center"
           >
             <motion.div
               style={{
@@ -914,17 +912,17 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                 transformOrigin: 'right center',
                 transformStyle: 'preserve-3d',
               }}
-              className="relative h-full w-full flex items-center justify-center"
+              className="relative w-full h-full flex items-center justify-center"
             >
               <div
-                className={`relative max-h-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-white/80 dark:border-white/15 bg-white shadow-[0_18px_48px_rgba(15,23,42,0.16)] dark:shadow-[0_22px_54px_rgba(0,0,0,0.6)] flex items-center justify-center ${
-                  !isUnderlyingLoaded ? 'min-w-[min(86vw,430px)] min-h-[min(64dvh,580px)]' : ''
+                className={`relative rounded-xl sm:rounded-2xl overflow-hidden border border-white/80 dark:border-white/15 bg-white shadow-[0_14px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_18px_46px_rgba(0,0,0,0.58)] flex items-center justify-center ${
+                  !isUnderlyingLoaded ? 'w-[min(86vw,430px)] h-[min(60dvh,560px)] max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)]' : ''
                 }`}
               >
                 {/* Realistic book spine crease on the right edge (RTL binding) */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-slate-900/14 via-slate-900/4 to-transparent z-10"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-slate-900/12 via-slate-900/3 to-transparent z-10"
                 />
                 {/* Moving shadow cast by the rolling paper cylinder onto the page underneath */}
                 {activeTurn && (
@@ -1003,8 +1001,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                       onError={() => markPageFailed(pg)}
                       className={
                         isVisible && !isFailed
-                          ? `pointer-events-none relative z-[2] ${pageImgMaxHeightClass} max-w-full w-auto h-auto object-contain block contrast-[1.02]`
-                          : `pointer-events-none absolute inset-0 z-0 ${pageImgMaxHeightClass} w-full h-full object-contain opacity-0`
+                          ? 'pointer-events-none relative z-[2] max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)] w-auto h-auto object-contain block contrast-[1.02]'
+                          : 'pointer-events-none absolute inset-0 z-0 max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)] w-full h-full object-contain opacity-0'
                       }
                     />
                   );
@@ -1023,7 +1021,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             >
               <div
                 style={{ transformStyle: 'preserve-3d' }}
-                className="relative max-h-full max-w-full flex items-center justify-center"
+                className="relative flex items-center justify-center"
               >
                 {/* Invisible layout spacer matches exact rendered page dimensions pixel-for-pixel */}
                 <img
@@ -1033,7 +1031,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   loading="eager"
                   decoding="async"
                   draggable={false}
-                  className={`invisible pointer-events-none ${pageImgMaxHeightClass} max-w-full w-auto h-auto object-contain block`}
+                  className="invisible pointer-events-none max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)] w-auto h-auto object-contain block"
                 />
                 <div
                   style={{ transformStyle: 'preserve-3d' }}
@@ -1047,110 +1045,109 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         </div>
       </div>
 
-      {/* Fast Unified Chapter & Page Quick-Navigation Dock (Bottom Edge, Hidden in Fullscreen Mode) */}
+      {/* Row 3: Compact Unified Chapter & Page Quick-Navigation Dock (Non-Overlapping) */}
       {!isFullscreenMode && (
-        <div
-          dir="rtl"
-          className="absolute bottom-[4.35rem] md:bottom-2 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-0.75rem)] md:max-w-[calc(100vw-2rem)] flex flex-col md:flex-row items-center gap-1 md:gap-2 px-1.5 py-1 rounded-2xl glass-nav border shadow-md"
-        >
-          {/* 1-Tap Chapter Jump Strip */}
-          <div
-            role="navigation"
-            aria-label="الانتقال السريع بين فصول الملزمة"
-            data-testid="malzama-chapter-quick-bar"
-            className="max-w-full flex items-center gap-1 overflow-x-auto no-scrollbar px-0.5"
-          >
-            <button
-              type="button"
-              onClick={() => jumpToPage(MALZAMA_COVER_PAGE)}
-              onPointerEnter={() => preloadPageImage(MALZAMA_COVER_PAGE)}
-              title="غلاف الملزمة (ص 1)"
-              className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-                isCoverPage
-                  ? 'theme-btn-primary shadow-xs'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-white/75 dark:hover:bg-slate-800/75'
-              }`}
+        <div dir="rtl" className="shrink-0 w-full px-2 sm:px-4 pt-0.5 pb-1 z-20">
+          <div className="max-w-4xl mx-auto flex flex-col md:flex-row items-center justify-between gap-1 md:gap-2 px-2 py-1 rounded-2xl glass-nav border shadow-sm">
+            {/* 1-Tap Chapter Jump Strip */}
+            <div
+              role="navigation"
+              aria-label="الانتقال السريع بين فصول الملزمة"
+              data-testid="malzama-chapter-quick-bar"
+              className="w-full md:w-auto flex items-center justify-start sm:justify-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar"
             >
-              الغلاف
-            </button>
-            {chapterPageGroups.map((ch) => {
-              const isCurrent = !isCoverPage && activeChapter.id === ch.chapterId;
-              return (
-                <button
-                  key={ch.chapterId}
-                  type="button"
-                  onClick={() => jumpToPage(ch.startPage)}
-                  onPointerEnter={() => preloadPageImage(ch.startPage)}
-                  onFocus={() => preloadPageImage(ch.startPage)}
-                  title={`${ch.label} (ص ${ch.startPage})`}
-                  aria-current={isCurrent ? 'true' : undefined}
-                  className={`min-h-[34px] min-w-[34px] px-2 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 tabular-nums transition-colors ${
-                    isCurrent
-                      ? 'theme-btn-primary shadow-xs'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-white/75 dark:hover:bg-slate-800/75'
-                  }`}
-                >
-                  ف{ch.chapterId}
-                </button>
-              );
-            })}
-          </div>
+              <button
+                type="button"
+                onClick={() => jumpToPage(MALZAMA_COVER_PAGE)}
+                onPointerEnter={() => preloadPageImage(MALZAMA_COVER_PAGE)}
+                title="غلاف الملزمة (ص 1)"
+                className={`min-h-[34px] px-2 sm:px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  isCoverPage
+                    ? 'theme-btn-primary shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-white/75 dark:hover:bg-slate-800/75'
+                }`}
+              >
+                الغلاف
+              </button>
+              {chapterPageGroups.map((ch) => {
+                const isCurrent = !isCoverPage && activeChapter.id === ch.chapterId;
+                return (
+                  <button
+                    key={ch.chapterId}
+                    type="button"
+                    onClick={() => jumpToPage(ch.startPage)}
+                    onPointerEnter={() => preloadPageImage(ch.startPage)}
+                    onFocus={() => preloadPageImage(ch.startPage)}
+                    title={`${ch.label} (ص ${ch.startPage})`}
+                    aria-current={isCurrent ? 'true' : undefined}
+                    className={`min-h-[34px] min-w-[27px] sm:min-w-[34px] px-1 sm:px-2 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 tabular-nums transition-colors ${
+                      isCurrent
+                        ? 'theme-btn-primary shadow-xs'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/75 dark:hover:bg-slate-800/75'
+                    }`}
+                  >
+                    ف{ch.chapterId}
+                  </button>
+                );
+              })}
+            </div>
 
-          <span className="hidden md:block w-px h-5 bg-slate-300/60 dark:bg-slate-700/70 shrink-0" aria-hidden="true" />
+            <span className="hidden md:block w-px h-5 bg-slate-300/60 dark:bg-slate-700/70 shrink-0" aria-hidden="true" />
 
-          {/* Quick Prev / Page Dropdown / Next */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => runProgrammaticFlip(currentPageNum - 1)}
-              disabled={currentPageNum <= MALZAMA_COVER_PAGE}
-              aria-label="الصفحة السابقة"
-              className="min-h-[36px] min-w-[36px] rounded-lg glass-icon-btn flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-35 disabled:pointer-events-none"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+            {/* Quick Prev / Page Dropdown / Next */}
+            <div className="flex items-center justify-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => runProgrammaticFlip(currentPageNum - 1)}
+                disabled={currentPageNum <= MALZAMA_COVER_PAGE}
+                aria-label="الصفحة السابقة"
+                className="min-h-[36px] min-w-[36px] rounded-lg glass-icon-btn flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
 
-            <label htmlFor="malzama-quick-page" className="sr-only">
-              الانتقال السريع إلى صفحة
-            </label>
-            <select
-              id="malzama-quick-page"
-              aria-label="الانتقال السريع إلى صفحة"
-              value={currentPageNum}
-              onChange={(e) => jumpToPage(Number(e.target.value))}
-              className="min-h-[36px] px-1.5 bg-transparent text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
-            >
-              <option value={1} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                ص 1 · الغلاف
-              </option>
-              {chapterPageGroups.map((group) => (
-                <optgroup
-                  key={group.chapterId}
-                  label={group.label}
-                  className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                >
-                  {group.pages.map((pg) => (
-                    <option key={pg} value={pg}>
-                      ص {pg} — الفصل {group.chapterId}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+              <label htmlFor="malzama-quick-page" className="sr-only">
+                الانتقال السريع إلى صفحة
+              </label>
+              <select
+                id="malzama-quick-page"
+                aria-label="الانتقال السريع إلى صفحة"
+                value={currentPageNum}
+                onChange={(e) => jumpToPage(Number(e.target.value))}
+                className="min-h-[36px] px-1.5 bg-transparent text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums cursor-pointer focus:outline-none text-center"
+              >
+                <option value={1} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+                  ص 1 · الغلاف
+                </option>
+                {chapterPageGroups.map((group) => (
+                  <optgroup
+                    key={group.chapterId}
+                    label={group.label}
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                  >
+                    {group.pages.map((pg) => (
+                      <option key={pg} value={pg}>
+                        ص {pg} — الفصل {group.chapterId}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
 
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-              / {MALZAMA_LAST_PAGE}
-            </span>
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                / {MALZAMA_LAST_PAGE}
+              </span>
 
-            <button
-              type="button"
-              onClick={() => runProgrammaticFlip(currentPageNum + 1)}
-              disabled={currentPageNum >= MALZAMA_LAST_PAGE}
-              aria-label="الصفحة التالية"
-              className="min-h-[36px] min-w-[36px] rounded-lg glass-icon-btn flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-35 disabled:pointer-events-none"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() => runProgrammaticFlip(currentPageNum + 1)}
+                disabled={currentPageNum >= MALZAMA_LAST_PAGE}
+                aria-label="الصفحة التالية"
+                className="min-h-[36px] min-w-[36px] rounded-lg glass-icon-btn flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}

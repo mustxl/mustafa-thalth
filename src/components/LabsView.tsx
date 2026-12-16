@@ -146,8 +146,8 @@ export const LabsView: React.FC<LabsViewProps> = ({ initialTool = 'atomic', onSe
   );
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl glass-panel p-4 md:p-6 space-y-4">
+    <div className="space-y-5 min-w-0">
+      <section className="rounded-2xl glass-panel p-4 md:p-6 space-y-4 min-w-0">
         <div className="space-y-1">
           <h1 className="font-display text-lg md:text-2xl font-bold text-slate-900 dark:text-slate-100">
             المختبر التفاعلي: الفصل الأول والفصل الرابع
@@ -162,7 +162,7 @@ export const LabsView: React.FC<LabsViewProps> = ({ initialTool = 'atomic', onSe
             type="button"
             onClick={() => switchTool('atomic')}
             aria-pressed={activeTool === 'atomic'}
-            className={`relative min-h-[44px] px-4 py-2 rounded-lg text-xs md:text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors duration-150 active:scale-[0.98] ${
+            className={`relative min-h-[44px] px-3 sm:px-4 py-2 rounded-lg text-xs md:text-sm font-semibold flex items-center justify-center gap-2 text-center transition-colors duration-150 active:scale-[0.98] ${
               activeTool === 'atomic'
                 ? 'theme-text-accent'
                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -183,7 +183,7 @@ export const LabsView: React.FC<LabsViewProps> = ({ initialTool = 'atomic', onSe
             type="button"
             onClick={() => switchTool('concentration')}
             aria-pressed={activeTool === 'concentration'}
-            className={`relative min-h-[44px] px-4 py-2 rounded-lg text-xs md:text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors duration-150 active:scale-[0.98] ${
+            className={`relative min-h-[44px] px-3 sm:px-4 py-2 rounded-lg text-xs md:text-sm font-semibold flex items-center justify-center gap-2 text-center transition-colors duration-150 active:scale-[0.98] ${
               activeTool === 'concentration'
                 ? 'theme-text-accent'
                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -233,7 +233,7 @@ export const LabsView: React.FC<LabsViewProps> = ({ initialTool = 'atomic', onSe
                   {CH1_EXERCISES.map((ex) => (
                     <article
                       key={ex.id}
-                      className="rounded-xl glass-subtle p-4 flex flex-col justify-between gap-3"
+                      className="rounded-xl glass-subtle p-4 flex flex-col justify-between gap-3 min-w-0"
                     >
                       <div className="space-y-2.5">
                         <h3 className="font-display text-sm font-bold theme-text-accent">

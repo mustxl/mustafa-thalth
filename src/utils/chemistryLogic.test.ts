@@ -17,6 +17,7 @@ test('Electron configuration for Sodium (Z=11) matches Iraqi 3rd Intermediate cu
   assert.equal(na.groupRoman, 'الأولى');
   assert.equal(na.lewisDots, 1);
   assert.equal(na.unpairedElectrons, 1);
+  assert.equal(na.lastSubshellLabel, '3s');
   assert.deepEqual(
     na.filledSPSubshells.map((s) => s.label),
     ['1s', '2s', '2p']
@@ -31,6 +32,7 @@ test('Electron configuration for Aluminum (Z=13) and Nitrogen (Z=7) follow Hund 
   assert.equal(n.groupRoman, 'الخامسة');
   assert.equal(n.lewisDots, 5);
   assert.equal(n.unpairedElectrons, 3); // 2p3 has 3 unpaired electrons
+  assert.equal(n.lastSubshellLabel, '2p');
   assert.deepEqual(
     n.filledSPSubshells.map((s) => s.label),
     ['1s', '2s']
@@ -43,6 +45,7 @@ test('Electron configuration for Aluminum (Z=13) and Nitrogen (Z=7) follow Hund 
   assert.equal(al.groupRoman, 'الثالثة');
   assert.equal(al.lewisDots, 3);
   assert.equal(al.unpairedElectrons, 1);
+  assert.equal(al.lastSubshellLabel, '3p');
   assert.deepEqual(
     al.filledSPSubshells.map((s) => s.label),
     ['1s', '2s', '2p', '3s']
@@ -57,6 +60,7 @@ test('Helium (Z=2) special case sits in 8th group (noble gases) with 2 Lewis dot
   assert.equal(he.groupRoman, 'الثامنة (الغازات النبيلة)');
   assert.equal(he.lewisDots, 2);
   assert.equal(he.unpairedElectrons, 0);
+  assert.equal(he.lastSubshellLabel, '1s');
   assert.deepEqual(
     he.filledSPSubshells.map((s) => s.label),
     ['1s']
@@ -70,10 +74,13 @@ test('Calcium (Z=20) uses 4s2 and sits in Period 4, Group 2', () => {
   assert.equal(ca.periodWord, 'الرابعة');
   assert.equal(ca.groupRoman, 'الثانية');
   assert.equal(ca.lewisDots, 2);
+  assert.equal(ca.lastSubshellLabel, '4s');
   assert.deepEqual(
     ca.filledSPSubshells.map((s) => s.label),
     ['1s', '2s', '2p', '3s', '3p', '4s']
   );
+  assert.throws(() => calculateElectronConfig(0));
+  assert.throws(() => calculateElectronConfig(21));
 });
 
 test('Chapter 4 mass percentage solver matches Textbook Example 4-1 (20g NaCl + 32g H2O? -> 15.3g + 155g)', () => {

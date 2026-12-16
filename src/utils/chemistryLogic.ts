@@ -63,6 +63,7 @@ export interface ElectronConfigResult {
   valenceElectrons: number;
   lewisDots: number;
   unpairedElectrons: number;
+  lastSubshellLabel: string;
   filledSPSubshells: SubshellOccupancy[];
   stepsAr: string[];
 }
@@ -119,8 +120,8 @@ function buildHundOrbitals(orbitalCount: number, electrons: number): OrbitalSlot
 }
 
 export function calculateElectronConfig(atomicNumber: number): ElectronConfigResult {
-  if (!Number.isInteger(atomicNumber) || atomicNumber < 1 || atomicNumber > 36) {
-    throw new Error('العدد الذري يجب أن يكون عدداً صحيحاً بين 1 و 36');
+  if (!Number.isInteger(atomicNumber) || atomicNumber < 1 || atomicNumber > 20) {
+    throw new Error('العدد الذري يجب أن يكون عدداً صحيحاً بين 1 و 20');
   }
 
   const meta = CURRICULUM_ELEMENTS.find((e) => e.z === atomicNumber) ?? {
@@ -198,7 +199,7 @@ export function calculateElectronConfig(atomicNumber: number): ElectronConfigRes
       ? '3. حالة خاصة (الهيليوم He): غلافه الأول مشبع بإلكترونين (1s²)، لذا يقع في الزمرة الثامنة (الغازات النبيلة)، ويمتلك نقطتين في رمز لويس.'
       : lastSubshell.subshell === 'd'
         ? `3. ينتهي الترتيب بالمستوى الثانوي (${lastSubshell.label})، وهو من العناصر الانتقالية في المجموعة (${groupRoman}).`
-        : `3. عدد الإلكترونات في الغلاف الخارجي الأخير (n=${maxN}) هو (${valenceElectrons})، إذن يقع في الزمرة (${groupRoman}) وتجمع (${block}).`,
+        : `3. عدد الإلكترونات في الغلاف الخارجي الأخير (n=${maxN}) هو (${valenceElectrons})، إذن يقع في الزمرة (${groupRoman}) وتجمع (${block})\u200F.`,
     `4. رمز لويس للعنصر (${meta.symbol}) يحيط به (${lewisDots}) ${lewisDots === 1 ? 'نقطة واحدة' : lewisDots === 2 ? 'نقطتان' : 'نقاط'}.`,
     `5. عدد الإلكترونات المنفردة (غير المزدوجة) = ${unpairedElectrons}.`,
   ];
@@ -218,6 +219,7 @@ export function calculateElectronConfig(atomicNumber: number): ElectronConfigRes
     valenceElectrons,
     lewisDots,
     unpairedElectrons,
+    lastSubshellLabel: lastSubshell.label,
     filledSPSubshells,
     stepsAr,
   };

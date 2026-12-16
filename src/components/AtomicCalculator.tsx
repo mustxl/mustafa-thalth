@@ -13,14 +13,14 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
   const [inputText, setInputText] = useState<string>('13');
 
   React.useEffect(() => {
-    if (typeof externalZ === 'number' && Number.isInteger(externalZ) && externalZ >= 1 && externalZ <= 36) {
+    if (typeof externalZ === 'number' && Number.isInteger(externalZ) && externalZ >= 1 && externalZ <= 20) {
       setAtomicNumber(externalZ);
       setInputText(String(externalZ));
     }
   }, [externalZ]);
 
   const parsedZ = Number(inputText);
-  const isValid = Number.isInteger(parsedZ) && parsedZ >= 1 && parsedZ <= 36;
+  const isValid = Number.isInteger(parsedZ) && parsedZ >= 1 && parsedZ <= 20;
 
   const result = useMemo(() => {
     try {
@@ -33,7 +33,7 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
   const handleNumberChange = (val: string) => {
     setInputText(val);
     const num = Number(val);
-    if (Number.isInteger(num) && num >= 1 && num <= 36) {
+    if (Number.isInteger(num) && num >= 1 && num <= 20) {
       setAtomicNumber(num);
     }
   };
@@ -63,45 +63,45 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
   return (
     <section
       aria-label="مختبر الترتيب الإلكتروني ورمز لويس التفاعلي"
-      className="rounded-2xl glass-panel p-4 md:p-6 space-y-5"
+      className="rounded-2xl glass-panel p-4 sm:p-5 md:p-6 space-y-5 min-w-0 overflow-hidden"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/50 dark:border-white/10 pb-4">
-        <div className="flex items-center gap-2.5">
-          <Atom className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0" />
-          <div>
-            <h3 className="font-display text-base md:text-lg font-bold text-slate-900 dark:text-slate-100">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 border-b border-white/50 dark:border-white/10 pb-4">
+        <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+          <Atom className="w-6 h-6 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5 sm:mt-0" />
+          <div className="min-w-0">
+            <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 leading-snug">
               مختبر الترتيب الإلكتروني ورمز لويس
             </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
               أداة تفاعلية لمسائل الفصل الأول حسب مبدأ أوفباو وقاعدة هوند
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label htmlFor="atomic-z-input" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-            العدد الذري (1–36):
+        <div className="flex items-center justify-between sm:justify-start gap-3 rounded-xl bg-white/55 dark:bg-slate-900/45 border border-white/60 dark:border-white/10 px-3.5 py-2 shrink-0">
+          <label htmlFor="atomic-z-input" className="text-sm font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+            العدد الذري (1–20):
           </label>
           <input
             id="atomic-z-input"
             type="number"
             min={1}
-            max={36}
+            max={20}
             value={inputText}
             onChange={(e) => handleNumberChange(e.target.value)}
-            className="w-20 min-h-[44px] px-3 py-1.5 rounded-lg glass-input text-slate-900 dark:text-slate-100 font-formula text-center text-sm focus:outline-2 focus:outline-sky-600"
+            className="w-20 min-h-[44px] px-3 py-1.5 rounded-lg glass-input text-slate-900 dark:text-slate-100 font-formula font-bold text-center text-base sm:text-lg focus:outline-2 focus:outline-sky-600"
           />
         </div>
       </div>
 
       {!isValid && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400 font-medium">
-          أدخل عدداً ذرياً صحيحاً بين 1 و 36 لعرض الترتيب الإلكتروني.
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400 font-medium">
+          أدخل عدداً ذرياً صحيحاً بين 1 و 20 لعرض الترتيب الإلكتروني.
         </p>
       )}
 
       {/* Quick Element Presets */}
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {PRESET_Z.map((z) => {
           const el = CURRICULUM_ELEMENTS.find((item) => item.z === z);
           if (!el) return null;
@@ -111,14 +111,17 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
               key={z}
               type="button"
               onClick={() => handleNumberChange(String(z))}
-              className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-medium transition-all duration-150 whitespace-nowrap shrink-0 border ${
+              className={`min-h-[46px] px-2.5 sm:px-3 py-2 rounded-xl text-sm font-semibold transition-all duration-150 text-center border flex items-center justify-center gap-1 min-w-0 ${
                 active
                   ? 'bg-sky-600 text-white border-sky-600 shadow-sm shadow-sky-600/20'
-                  : 'glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80'
+                  : 'glass-subtle text-slate-800 dark:text-slate-100 hover:bg-white/80 dark:hover:bg-slate-800/80'
               }`}
             >
-              {el.nameAr} ({el.symbol}
-              <sub>{el.z}</sub>)
+              <span className="truncate">{el.nameAr}</span>
+              <bdi dir="ltr" className="font-formula shrink-0">
+                ({el.symbol}
+                <sub>{el.z}</sub>)
+              </bdi>
             </button>
           );
         })}
@@ -127,44 +130,49 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
       {/* Output Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left/Top: Notation + Orbitals */}
-        <div className="lg:col-span-8 space-y-4">
-          <div className="p-4 rounded-xl glass-subtle">
-            <div className="text-xs text-slate-600 dark:text-slate-400 mb-1">
-              الترتيب الإلكتروني لعنصر {result.nameAr} ({result.symbol} · Z={result.atomicNumber})
+        <div className="lg:col-span-7 space-y-4 min-w-0">
+          <div className="p-4 rounded-xl bg-white/55 dark:bg-slate-900/45 border border-white/60 dark:border-white/10 space-y-2">
+            <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              الترتيب الإلكتروني لعنصر {result.nameAr} (
+              <bdi dir="ltr" className="font-formula font-bold">
+                {result.symbol} · Z={result.atomicNumber}
+              </bdi>
+              )
             </div>
-            <div data-testid="electron-notation" className="font-formula text-lg md:text-xl font-semibold text-sky-700 dark:text-sky-300 tracking-wide">
-              {result.subshells.map((sub, idx) => {
+            <div
+              data-testid="electron-notation"
+              className="font-formula text-xl sm:text-2xl font-bold text-sky-700 dark:text-sky-300 tracking-wide flex flex-wrap gap-x-3 gap-y-1.5"
+            >
+              {result.subshells.map((sub) => {
                 const isOuterShell = sub.n === result.period;
                 return (
-                  <React.Fragment key={sub.label}>
-                    {idx > 0 ? ' ' : null}
-                    <span
-                      className={
-                        isOuterShell
-                          ? 'text-rose-600 dark:text-rose-400 font-bold'
-                          : undefined
-                      }
-                      title={isOuterShell ? `الغلاف الأخير (n=${sub.n})` : undefined}
-                    >
-                      {sub.label}
-                      {toSuperscript(sub.electrons)}
-                    </span>
-                  </React.Fragment>
+                  <span
+                    key={sub.label}
+                    className={
+                      isOuterShell
+                        ? 'text-rose-600 dark:text-rose-400 font-bold'
+                        : undefined
+                    }
+                    title={isOuterShell ? `الغلاف الأخير (n=${sub.n})` : undefined}
+                  >
+                    {sub.label}
+                    {toSuperscript(sub.electrons)}
+                  </span>
                 );
               })}
             </div>
           </div>
 
           {/* Subshell Orbital Boxes (Hund's Rule) */}
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
+          <div className="p-4 rounded-xl bg-white/50 dark:bg-slate-900/40 border border-white/60 dark:border-white/10 space-y-3">
+            <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
               توزيع الإلكترونات في الأوربيتالات (قاعدة هوند):
             </div>
-            <div className="flex flex-wrap gap-3" dir="ltr">
+            <div className="flex flex-wrap gap-3 sm:gap-3.5" dir="ltr">
               {result.subshells.map((sub) => {
                 const isOuterShell = sub.n === result.period;
                 return (
-                  <div key={sub.label} className="flex flex-col items-center gap-1">
+                  <div key={sub.label} className="flex flex-col items-center gap-1.5">
                     <div
                       className={`inline-flex items-center border-[1.5px] border-black shadow-2xs ${
                         isOuterShell
@@ -176,7 +184,7 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
                         <div
                           key={idx}
                           aria-label={`${sub.label} orbital ${idx + 1}${isOuterShell ? ' (outer shell)' : ''}`}
-                          className={`w-8 h-8 flex items-center justify-center font-formula text-xs font-bold border-e-[1.5px] last:border-e-0 border-black ${
+                          className={`w-9 h-9 flex items-center justify-center font-formula text-sm font-bold border-e-[1.5px] last:border-e-0 border-black ${
                             isOuterShell ? 'text-rose-800' : 'text-slate-950'
                           }`}
                         >
@@ -186,10 +194,10 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
                       ))}
                     </div>
                     <span
-                      className={`font-formula text-[11px] ${
+                      className={`font-formula text-sm ${
                         isOuterShell
                           ? 'text-rose-600 dark:text-rose-400 font-bold'
-                          : 'text-slate-600 dark:text-slate-400'
+                          : 'text-slate-700 dark:text-slate-300 font-semibold'
                       }`}
                     >
                       {sub.label}
@@ -201,9 +209,9 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
           </div>
 
           {/* Step-by-step derivation */}
-          <ul className="space-y-1.5 text-sm text-slate-700 dark:text-slate-300 pt-2 border-t border-white/50 dark:border-white/10">
+          <ul className="rounded-xl bg-white/50 dark:bg-slate-900/40 border border-white/60 dark:border-white/10 p-4 space-y-2.5 text-[15px] sm:text-base font-medium text-slate-800 dark:text-slate-100">
             {result.stepsAr.map((step, i) => (
-              <li key={i} className="leading-relaxed">
+              <li key={i} className="leading-[1.8] break-words">
                 {step}
               </li>
             ))}
@@ -211,12 +219,14 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
         </div>
 
         {/* Right/Bottom: Lewis Symbol & Summary Metrics */}
-        <div className="lg:col-span-4 flex flex-col justify-between gap-4 p-4 rounded-xl glass-subtle">
-          <div className="flex flex-col items-center">
-            <div className="text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">رمز لويس للعنصر</div>
+        <div className="lg:col-span-5 flex flex-col justify-between gap-4 p-4 sm:p-5 rounded-xl glass-subtle min-w-0">
+          <div className="flex flex-col items-center rounded-xl bg-white/50 dark:bg-slate-900/40 border border-white/60 dark:border-white/10 px-4 py-3.5">
+            <div className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-100 mb-1.5">
+              رمز لويس للعنصر
+            </div>
             <svg
               viewBox="0 0 100 100"
-              className="w-28 h-28"
+              className="w-32 h-32"
               role="img"
               aria-label={`رمز لويس لعنصر ${result.symbol} مع ${result.lewisDots} نقاط`}
             >
@@ -235,51 +245,57 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
             </svg>
           </div>
 
-          <dl className="grid grid-cols-2 gap-3 pt-3 border-t border-white/50 dark:border-white/10 text-center">
-            <div>
-              <dt className="text-[11px] text-slate-600 dark:text-slate-400">الدورة</dt>
-              <dd className="text-base font-bold text-slate-900 dark:text-slate-100">{result.periodWord}</dd>
+          <dl className="grid grid-cols-6 gap-2.5 text-center">
+            <div className="col-span-3 rounded-xl bg-white/55 dark:bg-slate-900/45 border border-white/60 dark:border-white/10 p-3 flex flex-col items-center justify-center gap-1">
+              <dt className="text-xs sm:text-[13px] font-medium text-slate-600 dark:text-slate-300">الدورة</dt>
+              <dd className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">{result.periodWord}</dd>
             </div>
-            <div>
-              <dt className="text-[11px] text-slate-600 dark:text-slate-400">الزمرة</dt>
-              <dd className="text-base font-bold text-sky-700 dark:text-sky-400">{result.groupRoman}</dd>
+            <div className="col-span-3 rounded-xl bg-white/55 dark:bg-slate-900/45 border border-white/60 dark:border-white/10 p-3 flex flex-col items-center justify-center gap-1">
+              <dt className="text-xs sm:text-[13px] font-medium text-slate-600 dark:text-slate-300">الزمرة</dt>
+              <dd className="text-base sm:text-lg font-bold text-sky-700 dark:text-sky-400 leading-snug">{result.groupRoman}</dd>
             </div>
-            <div>
-              <dt className="text-[11px] text-slate-600 dark:text-slate-400">التجمع</dt>
-              <dd className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-formula">{result.block}</dd>
+            <div className="col-span-2 rounded-xl bg-white/55 dark:bg-slate-900/45 border border-white/60 dark:border-white/10 p-3 flex flex-col items-center justify-center gap-1">
+              <dt className="text-xs sm:text-[13px] font-medium text-slate-600 dark:text-slate-300">التجمع</dt>
+              <dd className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 font-formula">{result.block}</dd>
             </div>
-            <div>
-              <dt className="text-[11px] text-slate-600 dark:text-slate-400">عدد الالكترونات الغير مزدوجة</dt>
-              <dd className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">{result.unpairedElectrons}</dd>
+            <div className="col-span-4 rounded-xl bg-white/55 dark:bg-slate-900/45 border border-white/60 dark:border-white/10 p-3 flex flex-col items-center justify-center gap-1">
+              <dt className="text-xs sm:text-[13px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+                عدد الالكترونات الغير مزدوجة في مستوى الطاقة الثانوي (
+                <bdi dir="ltr" className="font-formula font-bold text-slate-900 dark:text-slate-100">
+                  {result.lastSubshellLabel}
+                </bdi>
+                )
+              </dt>
+              <dd className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">{result.unpairedElectrons}</dd>
             </div>
           </dl>
 
-          <div className="pt-3 border-t border-white/50 dark:border-white/10 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+          <div className="rounded-xl bg-white/50 dark:bg-slate-900/40 border border-white/60 dark:border-white/10 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-start gap-2">
+              <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
                 مستويات الطاقة الثانوية (s و p) المملوءة:
               </span>
-              <span className="text-sm font-bold text-sky-700 dark:text-sky-300 tabular-nums">
+              <span className="text-base sm:text-lg font-bold text-sky-700 dark:text-sky-300 tabular-nums">
                 {result.filledSPSubshells.length}
               </span>
             </div>
 
             {result.filledSPSubshells.length === 0 ? (
-              <p className="text-[11px] text-slate-600 dark:text-slate-400 text-center">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 text-center py-1">
                 لا توجد مستويات ثانوية (s أو p) مملوءة بالإلكترونات.
               </p>
             ) : (
               <>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between gap-2">
+                <div className="text-xs sm:text-[13px] font-medium text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/50 dark:border-white/10">
                   <span>
-                    s المملوءة: {result.filledSPSubshells.filter((s) => s.subshell === 's').length} · p المملوءة:{' '}
-                    {result.filledSPSubshells.filter((s) => s.subshell === 'p').length}
+                    s المملوءة: <strong className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">{result.filledSPSubshells.filter((s) => s.subshell === 's').length}</strong> · p المملوءة:{' '}
+                    <strong className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">{result.filledSPSubshells.filter((s) => s.subshell === 'p').length}</strong>
                   </span>
                   <span>
-                    الأوربيتالات المملوءة: {result.filledSPSubshells.reduce((sum, s) => sum + s.orbitals.length, 0)}
+                    الأوربيتالات المملوءة: <strong className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">{result.filledSPSubshells.reduce((sum, s) => sum + s.orbitals.length, 0)}</strong>
                   </span>
                 </div>
-                <div className="flex flex-wrap justify-center gap-2.5 pt-1" dir="ltr">
+                <div className="flex flex-wrap justify-center gap-3 pt-0.5" dir="ltr">
                   {result.filledSPSubshells.map((sub) => (
                     <div key={`filled-${sub.label}`} className="flex flex-col items-center gap-1">
                       <div className="inline-flex items-center border-[1.5px] border-black bg-white/95 dark:bg-slate-100 shadow-2xs">
@@ -287,14 +303,14 @@ export const AtomicCalculator: React.FC<AtomicCalculatorProps> = ({ externalZ = 
                           <div
                             key={idx}
                             aria-label={`${sub.label} filled orbital ${idx + 1}`}
-                            className="w-6 h-6 flex items-center justify-center font-formula text-[10px] font-bold text-slate-950 border-e-[1.5px] last:border-e-0 border-black"
+                            className="w-7 h-7 flex items-center justify-center font-formula text-xs font-bold text-slate-950 border-e-[1.5px] last:border-e-0 border-black"
                           >
                             {orb.up ? '↑' : ''}
                             {orb.down ? '↓' : ''}
                           </div>
                         ))}
                       </div>
-                      <span className="font-formula text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      <span className="font-formula text-xs sm:text-[13px] font-bold text-slate-700 dark:text-slate-200">
                         {sub.label}
                         {toSuperscript(sub.electrons)}
                       </span>
