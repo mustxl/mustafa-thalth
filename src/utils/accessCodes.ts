@@ -47,6 +47,12 @@ export function isAdminEmail(email: string | null | undefined): boolean {
   return typeof email === 'string' && email.trim().toLowerCase() === ADMIN_EMAIL;
 }
 
+export function canAccessHiddenAdminEntry(
+  user: { email?: string | null; emailVerified?: boolean } | null | undefined
+): boolean {
+  return Boolean(user?.emailVerified && isAdminEmail(user.email));
+}
+
 export function normalizeAccessCode(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';

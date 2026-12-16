@@ -25,6 +25,7 @@ import {
   triggerPageCurlThresholdHaptic,
   triggerPageTurnBoundaryHaptic,
 } from '../utils/haptics';
+import type { BottomNavPhase } from './HeaderNav';
 const ChannelFeedModal = lazy(() =>
   import('./ChannelFeedModal').then((mod) => ({ default: mod.ChannelFeedModal }))
 );
@@ -51,7 +52,7 @@ interface ChaptersViewProps {
   isActive?: boolean;
   isLimitedAccess?: boolean;
   onRequestUnlock?: (featureTitle: string) => void;
-  isBottomNavVisible?: boolean;
+  bottomNavPhase?: BottomNavPhase;
   onRevealBottomNav?: () => void;
   onToggleBottomNav?: () => void;
   onModalOpenChange?: (isOpen: boolean) => void;
@@ -108,7 +109,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   isActive = true,
   isLimitedAccess = false,
   onRequestUnlock,
-  isBottomNavVisible = true,
+  bottomNavPhase = 'visible',
   onRevealBottomNav,
   onToggleBottomNav,
   onModalOpenChange,
@@ -128,6 +129,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   onSelectMalzamaAnswer,
   onResetMalzamaPageAnswers,
 }) => {
+  const isBottomNavHidden = bottomNavPhase === 'hidden';
+  const isBottomNavTranslucent = bottomNavPhase === 'translucent';
   const [currentPageNum, setCurrentPageNum] = useState<number>(() =>
     clampMalzamaViewerPage(initialPageNumber)
   );
@@ -186,6 +189,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const curlRafRef = useRef<number | null>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
   const animControlsRef = useRef<{ stop: () => void } | null>(null);
+  const resistAnimControlsRef = useRef<{ stop: () => void } | null>(null);
   const isAnimatingTurnRef = useRef<boolean>(false);
   const turnSeqRef = useRef<number>(0);
   const pendingTargetRef = useRef<number | null>(null);
@@ -260,8 +264,21 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   }, [initialPageNumber]);
 
   useEffect(() => {
+    if (!isFullWidthScrollMode) return;
+    animControlsRef.current?.stop();
+    resistAnimControlsRef.current?.stop();
+    isAnimatingTurnRef.current = false;
+    pendingTargetRef.current = null;
+    dragSessionRef.current = null;
+    turnSeqRef.current += 1;
+    setActiveTurn(null);
+    resistAngle.set(0);
+  }, [isFullWidthScrollMode, resistAngle]);
+
+  useEffect(() => {
     return () => {
       animControlsRef.current?.stop();
+      resistAnimControlsRef.current?.stop();
     };
   }, []);
 
@@ -323,8 +340,15 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const preloadPageImage = useCallback((pg: number) => {
     if (typeof window === 'undefined') return;
     if (pg < MALZAMA_COVER_PAGE || pg > MALZAMA_LAST_PAGE) return;
-    if (preloadedPagesRef.current.has(pg)) return;
-    preloadedPagesRef.current.add(pg);
+    const cache = preloadedPagesRef.current;
+    if (cache.has(pg)) return;
+    if (cache.size >= 24) {
+      const oldest = cache.values().next().value;
+      if (oldest !== undefined) {
+        cache.delete(oldest);
+      }
+    }
+    cache.add(pg);
     const img = new Image();
     img.src = getMalzamaPageImage(pg);
     if (typeof img.decode === 'function') {
@@ -332,16 +356,9 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     }
   }, []);
 
-  // Preload & pre-decode adjacent pages for zero-flash 3D peeling and spread stepping
+  // Preload only current page +-1 to preserve mobile/low-RAM browser stability
   useEffect(() => {
-    const neighbors = [
-      currentPageNum - 2,
-      currentPageNum - 1,
-      currentPageNum,
-      currentPageNum + 1,
-      currentPageNum + 2,
-      currentPageNum + 3,
-    ];
+    const neighbors = [currentPageNum - 1, currentPageNum, currentPageNum + 1];
     for (const n of neighbors) {
       preloadPageImage(n);
     }
@@ -352,27 +369,6 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       stageRef.current?.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [currentPageNum, isFullWidthScrollMode]);
-
-  // Warm chapter start pages on browser idle so cross-chapter jumps feel instantaneous
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const warmChapterStarts = () => {
-      preloadPageImage(MALZAMA_COVER_PAGE);
-      for (const range of MALZAMA_CHAPTER_RANGES) {
-        preloadPageImage(range.startPage);
-      }
-    };
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(warmChapterStarts, { timeout: 1500 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(warmChapterStarts, 700);
-    return () => window.clearTimeout(timer);
-  }, [preloadPageImage]);
 
   const commitPage = useCallback(
     (nextPage: number) => {
@@ -673,7 +669,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     const dir = session.lockedDirection;
 
     if (!session.canTurn) {
-      animate(resistAngle, 0, {
+      resistAnimControlsRef.current?.stop();
+      resistAnimControlsRef.current = animate(resistAngle, 0, {
         duration: 0.22,
         ease: [0.22, 1, 0.36, 1],
       });
@@ -1002,12 +999,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       data-testid="malzama-fullscreen-viewer"
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
-      className={`malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex select-none transition-[padding] duration-300 ${
+      className={`malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex select-none transition-[padding] duration-700 ease-in-out ${
         isFullscreenMode
           ? 'flex-col p-0.5 sm:p-2'
           : isWideLandscape
             ? 'flex-row gap-2 p-1.5 sm:p-2'
-            : `flex-col ${isBottomNavVisible ? 'pb-[4.5rem] md:pb-1' : 'pb-0.5'}`
+            : `flex-col ${!isBottomNavHidden ? 'pb-[4.5rem] md:pb-1' : 'pb-0.5'}`
       }`}
     >
       {/* Top-Left Corner Square Exit Button + Subtle Auto-Hiding Bottom Pager (Visible ONLY in Fullscreen Mode) */}
@@ -1030,11 +1027,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
           <div
             dir="rtl"
+            aria-hidden={isBottomNavHidden ? true : undefined}
             onPointerDown={() => onRevealBottomNav?.()}
-            className={`fixed bottom-2.5 left-1/2 -translate-x-1/2 z-40 rounded-2xl glass-nav border px-2 py-1 shadow-lg flex items-center gap-1.5 transition-all duration-300 ${
-              isBottomNavVisible
-                ? 'translate-y-0 opacity-100'
-                : 'translate-y-14 opacity-0 pointer-events-none'
+            className={`fixed bottom-2.5 left-1/2 -translate-x-1/2 z-40 rounded-2xl glass-nav border px-2 py-1 shadow-lg flex items-center gap-1.5 ${
+              isBottomNavHidden
+                ? 'translate-y-16 opacity-0 pointer-events-none transition-all duration-700 ease-in-out'
+                : isBottomNavTranslucent
+                  ? 'translate-y-0 opacity-30 transition-all duration-500 ease-out'
+                  : 'translate-y-0 opacity-100 transition-all duration-500 ease-out'
             }`}
           >
             <button
@@ -1349,6 +1349,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         onPointerMove={handleStagePointerMove}
         onPointerUp={(e) => finishPointerDrag(e, false)}
         onPointerCancel={(e) => finishPointerDrag(e, true)}
+        onLostPointerCapture={(e) => finishPointerDrag(e, true)}
         style={{
           perspective: '1650px',
           touchAction: isFullWidthScrollMode ? 'pan-y' : 'none',
@@ -1585,16 +1586,18 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         )}
       </div>
 
-      {/* Portrait Row 3: Auto-Hiding Chapter & Page Quick-Navigation Dock (Hides after 3s) */}
+      {/* Portrait Row 3: Two-Stage Auto-Hiding Chapter & Page Quick-Navigation Dock (4s translucent, +3s slow slide down) */}
       {!isFullscreenMode && !isWideLandscape && (
         <div
           dir="rtl"
-          aria-hidden={!isBottomNavVisible ? true : undefined}
+          aria-hidden={isBottomNavHidden ? true : undefined}
           onPointerDown={() => onRevealBottomNav?.()}
-          className={`shrink-0 w-full z-20 transition-all duration-300 ease-out overflow-hidden ${
-            isBottomNavVisible
-              ? 'max-h-36 opacity-100 px-1.5 sm:px-4 pt-0.5 pb-1'
-              : 'max-h-0 opacity-0 pointer-events-none px-1.5 py-0'
+          className={`shrink-0 w-full z-20 overflow-hidden ${
+            isBottomNavHidden
+              ? 'max-h-0 opacity-0 translate-y-8 pointer-events-none px-1.5 py-0 transition-all duration-700 ease-in-out'
+              : isBottomNavTranslucent
+                ? 'max-h-36 opacity-30 translate-y-0 px-1.5 sm:px-4 pt-0.5 pb-1 transition-all duration-500 ease-out'
+                : 'max-h-36 opacity-100 translate-y-0 px-1.5 sm:px-4 pt-0.5 pb-1 transition-all duration-500 ease-out'
           }`}
         >
           <div className="max-w-4xl mx-auto flex flex-col md:flex-row items-center justify-between gap-1 md:gap-2 px-2 py-1 rounded-2xl glass-nav border shadow-sm">
@@ -1607,7 +1610,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             >
               <button
                 type="button"
-                tabIndex={isBottomNavVisible ? undefined : -1}
+                tabIndex={!isBottomNavHidden ? undefined : -1}
                 onClick={() => {
                   onRevealBottomNav?.();
                   jumpToPage(MALZAMA_COVER_PAGE);
@@ -1628,7 +1631,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   <button
                     key={ch.chapterId}
                     type="button"
-                    tabIndex={isBottomNavVisible ? undefined : -1}
+                    tabIndex={!isBottomNavHidden ? undefined : -1}
                     onClick={() => {
                       onRevealBottomNav?.();
                       jumpToPage(ch.startPage);
@@ -1655,7 +1658,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             <div className="flex items-center justify-center gap-1.5 shrink-0">
               <button
                 type="button"
-                tabIndex={isBottomNavVisible ? undefined : -1}
+                tabIndex={!isBottomNavHidden ? undefined : -1}
                 onClick={() => {
                   onRevealBottomNav?.();
                   runProgrammaticFlip(currentPageNum - 1);
@@ -1672,7 +1675,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               </label>
               <select
                 id="malzama-quick-page"
-                tabIndex={isBottomNavVisible ? undefined : -1}
+                tabIndex={!isBottomNavHidden ? undefined : -1}
                 aria-label="الانتقال السريع إلى صفحة"
                 value={currentPageNum}
                 onFocus={() => onRevealBottomNav?.()}
@@ -1706,7 +1709,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
               <button
                 type="button"
-                tabIndex={isBottomNavVisible ? undefined : -1}
+                tabIndex={!isBottomNavHidden ? undefined : -1}
                 onClick={() => {
                   onRevealBottomNav?.();
                   runProgrammaticFlip(currentPageNum + 1);
@@ -1723,7 +1726,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       )}
 
       {/* Subtle Bottom Grabber Handle to Restore Hidden Bottom Navigation Anytime */}
-      {!isBottomNavVisible && (!isWideLandscape || isFullscreenMode) && (
+      {isBottomNavHidden && (!isWideLandscape || isFullscreenMode) && (
         <button
           type="button"
           data-testid="malzama-restore-bottom-nav-btn"

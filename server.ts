@@ -7,13 +7,14 @@ import {
   clearLoginAttempts,
   extractBearerToken,
   extractClientIp,
+  getMissingControlAuthEnvKeys,
   isLoginRateLimited,
   issueControlSessionToken,
   recordFailedLoginAttempt,
   verifyControlAdminEmail,
   verifyControlPassword,
   verifyControlSessionToken,
-} from './src/server/controlAuth';
+} from './src/server/controlAuth.js';
 
 dotenv.config();
 
@@ -42,54 +43,76 @@ async function startServer() {
   });
 
   app.post('/api/control/login', async (req, res) => {
-    const ip = extractClientIp(
-      req.ip,
-      req.headers['x-forwarded-for'],
-      req.socket.remoteAddress
-    );
-    if (isLoginRateLimited(ip)) {
-      return res.status(429).json({
-        error: 'تم تجاوز عدد المحاولات المسموح به. يرجى المحاولة لاحقاً.',
-      });
-    }
-
-    const action = typeof req.body?.action === 'string' ? req.body.action : 'login';
-    const email = typeof req.body?.email === 'string' ? req.body.email : '';
-
-    if (action === 'verify-admin-email') {
-      const sessionToken = extractBearerToken(req.headers.authorization);
-      if (!verifyControlSessionToken(sessionToken)) {
-        return res.status(401).json({
-          authorized: false,
-          error: 'جلسة المشرف غير صالحة أو منتهية. يرجى تسجيل الدخول مجدداً.',
+    try {
+      const missingEnvKeys = getMissingControlAuthEnvKeys();
+      if (missingEnvKeys.length > 0) {
+        return res.status(503).json({
+          error: `إعدادات دخول المشرف غير مكتملة على الخادم. يرجى ضبط المتغيرات التالية: ${missingEnvKeys.join('، ')}.`,
         });
       }
-      const authorized = await verifyControlAdminEmail(email);
-      if (!authorized) {
+
+      const ip = extractClientIp(
+        req.ip,
+        req.headers['x-forwarded-for'],
+        req.socket.remoteAddress
+      );
+      if (isLoginRateLimited(ip)) {
+        return res.status(429).json({
+          error: 'تم تجاوز عدد المحاولات المسموح به. يرجى المحاولة لاحقاً.',
+        });
+      }
+
+      const action = typeof req.body?.action === 'string' ? req.body.action : 'login';
+      const email = typeof req.body?.email === 'string' ? req.body.email : '';
+
+      if (action === 'verify-admin-email') {
+        const sessionToken = extractBearerToken(req.headers.authorization);
+        if (!verifyControlSessionToken(sessionToken)) {
+          return res.status(401).json({
+            authorized: false,
+            error: 'جلسة المشرف غير صالحة أو منتهية. يرجى تسجيل الدخول مجدداً.',
+          });
+        }
+        const authorized = await verifyControlAdminEmail(email);
+        if (!authorized) {
+          recordFailedLoginAttempt(ip);
+          return res.status(403).json({
+            authorized: false,
+            error: 'هذا البريد الإلكتروني غير مخوّل للدخول إلى قسم التحكم.',
+          });
+        }
+        return res.json({ authorized: true });
+      }
+
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const [emailOk, passwordOk] = await Promise.all([
+        verifyControlAdminEmail(email),
+        verifyControlPassword(password),
+      ]);
+
+      if (!emailOk || !passwordOk) {
         recordFailedLoginAttempt(ip);
-        return res.status(403).json({
-          authorized: false,
-          error: 'هذا البريد الإلكتروني غير مخوّل للدخول إلى قسم التحكم.',
+        return res.status(401).json({
+          error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
         });
       }
-      return res.json({ authorized: true });
-    }
 
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const [emailOk, passwordOk] = await Promise.all([
-      verifyControlAdminEmail(email),
-      verifyControlPassword(password),
-    ]);
+      const token = issueControlSessionToken();
+      if (!token) {
+        return res.status(503).json({
+          error: 'تعذر إصدار جلسة المشرف لعدم توفر مفتاح التوقيع على الخادم.',
+        });
+      }
 
-    if (!emailOk || !passwordOk) {
-      recordFailedLoginAttempt(ip);
-      return res.status(401).json({
-        error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+      clearLoginAttempts(ip);
+      return res.json({ token });
+    } catch (error) {
+      const errName = error instanceof Error ? error.name : 'UnknownError';
+      console.error(`[server /api/control/login] Unexpected error (${errName})`);
+      return res.status(500).json({
+        error: 'حدث خطأ غير متوقع أثناء التحقق. يرجى المحاولة لاحقاً.',
       });
     }
-
-    clearLoginAttempts(ip);
-    return res.json({ token: issueControlSessionToken() });
   });
 
   if (!isProduction) {

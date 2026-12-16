@@ -60,6 +60,7 @@ test('sanitizeProgressState keeps valid fields and rejects corrupt input', () =>
 
   // Page 1 is the uploaded cover; out-of-range values reset safely to page 1; invalid colorTheme defaults to sky
   assert.equal(sanitizeProgressState({ colorTheme: 'emerald' }).colorTheme, 'emerald');
+  assert.equal(sanitizeProgressState({ colorTheme: 'liquid' }).colorTheme, 'liquid');
   assert.equal(sanitizeProgressState({ colorTheme: 'invalid-theme' }).colorTheme, 'sky');
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 1 }).lastMalzamaPage, 1);
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 0 }).lastMalzamaPage, 1);

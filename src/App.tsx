@@ -1,7 +1,7 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { BookOpen, FileText } from 'lucide-react';
-import { HeaderNav, type AppTab } from './components/HeaderNav';
+import { HeaderNav, type AppTab, type BottomNavPhase } from './components/HeaderNav';
 import type { LabTool } from './components/LabsView';
 import { AuthGateView } from './components/AuthGateView';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -48,7 +48,7 @@ import {
   resetMalzamaPageAnswers,
   type ColorThemeId,
   type StudyProgressState,
-} from './utils/studyProgress';
+} from './utils/progressStorage';
 import {
   loadControlLinksCache,
   saveControlLinksCache,
@@ -89,6 +89,13 @@ const AMBIENT_MESH_STYLES: Record<
     blob2: 'bg-teal-200/35 dark:bg-teal-500/16',
     blob3: 'bg-lime-200/25 dark:bg-teal-700/15',
   },
+  liquid: {
+    canvas:
+      'from-[#eef4ff] via-[#f5ecff] to-[#fff0f7] dark:from-[#080a1a] dark:via-[#150e2b] dark:to-[#1e102b]',
+    blob1: 'bg-sky-300/55 dark:bg-indigo-500/35',
+    blob2: 'bg-violet-300/50 dark:bg-purple-500/32',
+    blob3: 'bg-rose-300/45 dark:bg-fuchsia-500/28',
+  },
 };
 
 export default function App() {
@@ -122,6 +129,8 @@ export default function App() {
   const [pendingAccessCode, setPendingAccessCode] = useState<string | null>(() =>
     captureAccessCodeFromUrl()
   );
+  const pendingAccessCodeRef = useRef<string | null>(pendingAccessCode);
+  pendingAccessCodeRef.current = pendingAccessCode;
   const [accessState, setAccessState] = useState<
     'idle' | 'checking' | 'granted' | 'limited' | 'denied'
   >('idle');
@@ -131,7 +140,8 @@ export default function App() {
     title: string;
     pendingTab?: AppTab;
   } | null>(null);
-  const [isChaptersBottomNavVisible, setIsChaptersBottomNavVisible] = useState<boolean>(true);
+  const [chaptersBottomNavPhase, setChaptersBottomNavPhase] =
+    useState<BottomNavPhase>('visible');
   const [bottomNavInteractionNonce, setBottomNavInteractionNonce] = useState<number>(0);
   const [isChaptersModalOpen, setIsChaptersModalOpen] = useState<boolean>(false);
   const [showOnboardingTour, setShowOnboardingTour] = useState<boolean>(
@@ -151,7 +161,9 @@ export default function App() {
         setActiveTab('chapters');
         clearSkippedCodeForUid();
         setPendingSessionCode(null);
-        setPendingAccessCode(captureAccessCodeFromUrl());
+        const recaptured = captureAccessCodeFromUrl();
+        pendingAccessCodeRef.current = recaptured;
+        setPendingAccessCode(recaptured);
       }
     });
     return () => {
@@ -164,15 +176,17 @@ export default function App() {
     let cancelled = false;
     setAccessState('checking');
     setAccessErrorMessage(null);
+    const codeForAttempt = pendingAccessCodeRef.current;
 
     const runVerification = async () => {
       try {
-        const result = await verifyAndBindStudentAccess(firebaseUser, pendingAccessCode, deviceId);
+        const result = await verifyAndBindStudentAccess(firebaseUser, codeForAttempt, deviceId);
         if (cancelled) return;
         if (result.ok) {
           clearSkippedCodeForUid();
           setAccessState('granted');
           setAccessErrorMessage(null);
+          pendingAccessCodeRef.current = null;
           setPendingAccessCode(null);
           if (typeof window !== 'undefined' && window.location.search.includes('code=')) {
             try {
@@ -185,7 +199,7 @@ export default function App() {
           }
         } else if (
           result.reason === 'code_required' &&
-          !pendingAccessCode &&
+          !codeForAttempt &&
           hasSkippedCodeForUid(firebaseUser.uid)
         ) {
           setAccessState('limited');
@@ -310,7 +324,7 @@ export default function App() {
         return false;
       }
       setActiveTab('chapters');
-      setIsChaptersBottomNavVisible(true);
+      setChaptersBottomNavPhase('visible');
       setBottomNavInteractionNonce((n) => n + 1);
       try {
         void document.documentElement.requestFullscreen?.().catch(() => {});
@@ -326,35 +340,38 @@ export default function App() {
     authReady && Boolean(firebaseUser) && (accessState === 'granted' || accessState === 'limited');
 
   const handleRevealBottomNav = useCallback(() => {
-    setIsChaptersBottomNavVisible(true);
+    setChaptersBottomNavPhase('visible');
     setBottomNavInteractionNonce((n) => n + 1);
   }, []);
 
   const handleToggleBottomNav = useCallback(() => {
-    setIsChaptersBottomNavVisible((prev) => !prev);
+    setChaptersBottomNavPhase((prev) => (prev === 'visible' ? 'hidden' : 'visible'));
     setBottomNavInteractionNonce((n) => n + 1);
   }, []);
 
-  // Auto-hide bottom navigation controls in the Malzama section after 3 seconds of inactivity
+  // Two-stage auto-hide for Malzama bottom navigation: translucent after 4s, then slowly slide down after 3s
   useEffect(() => {
     if (
       !isAppEntered ||
       activeTab !== 'chapters' ||
-      !isChaptersBottomNavVisible ||
+      chaptersBottomNavPhase === 'hidden' ||
       showOnboardingTour ||
       Boolean(unlockModalState) ||
       isChaptersModalOpen
     ) {
       return;
     }
+    const delayMs = chaptersBottomNavPhase === 'visible' ? 4000 : 3000;
+    const nextPhase: BottomNavPhase =
+      chaptersBottomNavPhase === 'visible' ? 'translucent' : 'hidden';
     const timer = window.setTimeout(() => {
-      setIsChaptersBottomNavVisible(false);
-    }, 3000);
+      setChaptersBottomNavPhase(nextPhase);
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [
     isAppEntered,
     activeTab,
-    isChaptersBottomNavVisible,
+    chaptersBottomNavPhase,
     bottomNavInteractionNonce,
     showOnboardingTour,
     unlockModalState,
@@ -369,7 +386,7 @@ export default function App() {
     markSkippedCodeForUid(firebaseUser.uid);
     setAccessState('limited');
     setActiveTab('chapters');
-    setIsChaptersBottomNavVisible(true);
+    setChaptersBottomNavPhase('visible');
     setBottomNavInteractionNonce((n) => n + 1);
   }, [firebaseUser]);
 
@@ -421,7 +438,7 @@ export default function App() {
         handleExitMalzamaFullscreen();
       }
       if (tab === 'chapters') {
-        setIsChaptersBottomNavVisible(true);
+        setChaptersBottomNavPhase('visible');
         setBottomNavInteractionNonce((n) => n + 1);
       }
       setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
@@ -472,8 +489,8 @@ export default function App() {
   }, [isAppEntered, isLimitedAccess]);
 
   const isChaptersFullscreen = isAppEntered && isMalzamaFullscreen && activeTab === 'chapters';
-  const isMobileNavHidden =
-    isAppEntered && activeTab === 'chapters' && !isChaptersBottomNavVisible;
+  const mobileNavPhase: BottomNavPhase =
+    isAppEntered && activeTab === 'chapters' ? chaptersBottomNavPhase : 'visible';
   const ambientMesh = AMBIENT_MESH_STYLES[progress.colorTheme] ?? AMBIENT_MESH_STYLES.sky;
 
   return (
@@ -486,17 +503,38 @@ export default function App() {
         {/* Ambient Translucent Canvas Mesh for Glassmorphism */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-gradient-to-br transition-colors duration-300 ${ambientMesh.canvas}`}
+          className={`pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-gradient-to-br transition-colors duration-500 ${ambientMesh.canvas}`}
         >
+          {progress.colorTheme === 'liquid' && (
+            <div className="liquid-mesh-sheet absolute -inset-[60%]" />
+          )}
           <div
-            className={`absolute -top-28 -right-24 w-[28rem] h-[28rem] rounded-full blur-3xl transition-colors duration-300 ${ambientMesh.blob1}`}
+            className={`absolute -top-24 -right-20 w-[24rem] h-[24rem] rounded-full transition-colors duration-500 ${
+              progress.colorTheme === 'liquid'
+                ? 'blur-2xl bg-sky-400/55 dark:bg-sky-500/35 animate-liquid-aurora-a'
+                : `blur-3xl ${ambientMesh.blob1}`
+            }`}
           />
           <div
-            className={`absolute top-1/3 -left-28 w-[26rem] h-[26rem] rounded-full blur-3xl transition-colors duration-300 ${ambientMesh.blob2}`}
+            className={`absolute top-1/3 -left-24 w-[24rem] h-[24rem] rounded-full transition-colors duration-500 ${
+              progress.colorTheme === 'liquid'
+                ? 'blur-2xl bg-violet-400/55 dark:bg-purple-500/38 animate-liquid-aurora-b'
+                : `blur-3xl ${ambientMesh.blob2}`
+            }`}
           />
           <div
-            className={`absolute -bottom-32 right-1/3 w-[30rem] h-[30rem] rounded-full blur-3xl transition-colors duration-300 ${ambientMesh.blob3}`}
+            className={`absolute -bottom-24 right-1/4 w-[26rem] h-[26rem] rounded-full transition-colors duration-500 ${
+              progress.colorTheme === 'liquid'
+                ? 'blur-2xl bg-pink-400/50 dark:bg-fuchsia-500/32 animate-liquid-aurora-c'
+                : `blur-3xl ${ambientMesh.blob3}`
+            }`}
           />
+          {progress.colorTheme === 'liquid' && (
+            <>
+              <div className="absolute top-[10%] left-[15%] w-[18rem] h-[18rem] rounded-full blur-2xl bg-teal-300/50 dark:bg-cyan-500/28 animate-liquid-aurora-c" />
+              <div className="absolute bottom-[12%] left-[10%] w-[20rem] h-[20rem] rounded-full blur-2xl bg-rose-300/50 dark:bg-rose-500/28 animate-liquid-aurora-a" />
+            </>
+          )}
         </div>
 
         {!authReady || (Boolean(firebaseUser) && accessState === 'checking') ? (
@@ -519,6 +557,7 @@ export default function App() {
             isVerifyingAccess={accessState === 'checking'}
             onVerifyWithCode={(overrideCode) => {
               if (overrideCode !== undefined) {
+                pendingAccessCodeRef.current = overrideCode;
                 setPendingAccessCode(overrideCode);
               }
               setAccessVerifyNonce((n) => n + 1);
@@ -533,7 +572,7 @@ export default function App() {
                 activeTab={activeTab}
                 onSelectTab={handleSelectTab}
                 isLimitedAccess={isLimitedAccess}
-                isMobileNavHidden={isMobileNavHidden}
+                mobileNavPhase={mobileNavPhase}
                 onMobileNavInteraction={handleRevealBottomNav}
               />
             )}
@@ -567,7 +606,7 @@ export default function App() {
                       isActive={activeTab === 'chapters'}
                       isLimitedAccess={isLimitedAccess}
                       onRequestUnlock={(feature) => handleRequestUnlock(feature)}
-                      isBottomNavVisible={isChaptersBottomNavVisible}
+                      bottomNavPhase={chaptersBottomNavPhase}
                       onRevealBottomNav={handleRevealBottomNav}
                       onToggleBottomNav={handleToggleBottomNav}
                       onModalOpenChange={setIsChaptersModalOpen}

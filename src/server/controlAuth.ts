@@ -1,20 +1,12 @@
 import crypto from 'node:crypto';
-import { promisify } from 'node:util';
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
-
-const scryptAsync = promisify(crypto.scrypt);
-
-const CONTROL_ADMIN_EMAIL_SALT = 'mustafa_chem_admin_email_v1';
-const CONTROL_ADMIN_EMAIL_SCRYPT_HEX =
-  'e19fcf7b8b21c688a54df4a32d2d8d612584849c1e5f49d3992b202b79e574d7f58bbae4346cbfea1bbac1f3111fe5fb08f7aa7ad9a16226370d05bbd39d09dd';
-const CONTROL_PASS_SALT = 'mustafa_chem_ctrl_v1';
-const CONTROL_PASS_SCRYPT_HEX =
-  '364fbccc494f4ba055b50c6ed8d52d71046d6f97d66b006e9db3d9f2e5318ffe1f5ffe3c3099a0b5f2be5375dbbf763e1324ab11ca1282a8019f58697c26d4f6';
 
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_FAILURES = 10;
+
+let devEphemeralSessionSecret: string | null = null;
 
 export function getValidEnvOverride(raw: string | undefined, requireEmail = false): string | null {
   const val = raw?.trim();
@@ -29,15 +21,32 @@ export function getValidEnvOverride(raw: string | undefined, requireEmail = fals
   return val;
 }
 
-const CONFIGURED_SESSION_SECRET = getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false);
-const HAS_CONFIGURED_SESSION_SECRET = Boolean(CONFIGURED_SESSION_SECRET);
-const SESSION_SIGNING_SECRET =
-  CONFIGURED_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function isStatelessOrProductionRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+}
 
-if (process.env.NODE_ENV === 'production' && !HAS_CONFIGURED_SESSION_SECRET) {
-  console.warn(
-    '[controlAuth] CONTROL_SESSION_SECRET is not set in production; using ephemeral runtime signing key.'
-  );
+function getSessionSigningSecret(): string | null {
+  const configured = getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false);
+  if (configured) return configured;
+  if (isStatelessOrProductionRuntime()) return null;
+  if (!devEphemeralSessionSecret) {
+    devEphemeralSessionSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return devEphemeralSessionSecret;
+}
+
+export function getMissingControlAuthEnvKeys(): string[] {
+  const missing: string[] = [];
+  if (!getValidEnvOverride(process.env.CONTROL_ADMIN_EMAIL, true)) {
+    missing.push('CONTROL_ADMIN_EMAIL');
+  }
+  if (!getValidEnvOverride(process.env.CONTROL_PANEL_PASSWORD, false)) {
+    missing.push('CONTROL_PANEL_PASSWORD');
+  }
+  if (isStatelessOrProductionRuntime() && !getValidEnvOverride(process.env.CONTROL_SESSION_SECRET, false)) {
+    missing.push('CONTROL_SESSION_SECRET');
+  }
+  return missing;
 }
 
 // Note: Serverless instances are stateless; in-memory brute-force tracking protects each warm instance.
@@ -53,33 +62,27 @@ export async function verifyControlAdminEmail(candidate: string): Promise<boolea
   const normalized = candidate.trim().toLowerCase();
   if (!normalized || normalized.length > 254) return false;
   const envEmail = getValidEnvOverride(process.env.CONTROL_ADMIN_EMAIL, true)?.toLowerCase();
-  if (envEmail) {
-    return timingSafeSha256Equal(normalized, envEmail);
-  }
-  const derived = (await scryptAsync(normalized, CONTROL_ADMIN_EMAIL_SALT, 64)) as Buffer;
-  const expected = Buffer.from(CONTROL_ADMIN_EMAIL_SCRYPT_HEX, 'hex');
-  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  if (!envEmail) return false;
+  return timingSafeSha256Equal(normalized, envEmail);
 }
 
 export async function verifyControlPassword(candidate: string): Promise<boolean> {
   if (!candidate || candidate.length > 256) return false;
   const envPass = getValidEnvOverride(process.env.CONTROL_PANEL_PASSWORD, false);
-  if (envPass) {
-    return timingSafeSha256Equal(candidate, envPass);
-  }
-  const derived = (await scryptAsync(candidate, CONTROL_PASS_SALT, 64)) as Buffer;
-  const expected = Buffer.from(CONTROL_PASS_SCRYPT_HEX, 'hex');
-  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  if (!envPass) return false;
+  return timingSafeSha256Equal(candidate, envPass);
 }
 
-export function issueControlSessionToken(): string {
+export function issueControlSessionToken(): string | null {
+  const signingSecret = getSessionSigningSecret();
+  if (!signingSecret) return null;
   const now = Date.now();
   const payload = Buffer.from(
     JSON.stringify({ role: 'control_admin', iat: now, exp: now + SESSION_TTL_MS }),
     'utf8'
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', signingSecret)
     .update(payload)
     .digest('base64url');
   return `${payload}.${sig}`;
@@ -94,6 +97,9 @@ export function extractBearerToken(authHeader: string | string[] | undefined): s
 
 export function verifyControlSessionToken(token: string | null): boolean {
   if (!token) return false;
+  const signingSecret = getSessionSigningSecret();
+  if (!signingSecret) return false;
+
   const dotIdx = token.indexOf('.');
   if (dotIdx <= 0 || dotIdx >= token.length - 1) return false;
   const payload = token.slice(0, dotIdx);
@@ -101,7 +107,7 @@ export function verifyControlSessionToken(token: string | null): boolean {
   if (!payload || !sig) return false;
 
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', signingSecret)
     .update(payload)
     .digest('base64url');
 
@@ -111,11 +117,6 @@ export function verifyControlSessionToken(token: string | null): boolean {
     sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf);
 
   if (!hmacMatches) {
-    if (!HAS_CONFIGURED_SESSION_SECRET && sig.length === expectedSig.length) {
-      console.warn(
-        '[controlAuth] Ephemeral session secret mismatch across serverless instances; set CONTROL_SESSION_SECRET in env vars.'
-      );
-    }
     return false;
   }
 

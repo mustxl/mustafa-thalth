@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookOpen,
@@ -48,10 +48,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [coverFailed, setCoverFailed] = useState(false);
+  const isMountedRef = useRef(true);
   const [localCodeInput, setLocalCodeInput] = useState<string>(() => {
     if (controlledPendingCode) return controlledPendingCode;
     return captureAccessCodeFromUrl() ?? '';
   });
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof controlledPendingCode === 'string') {
@@ -78,6 +86,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   };
 
   const handleSignIn = async (provider: 'google' | 'apple') => {
+    if (signingInProvider !== null) return;
     setAuthError(null);
     if (hasReadyValidCode) {
       setPendingSessionCode(normalizedCode);
@@ -93,9 +102,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       }
       triggerLightHaptic();
     } catch (err) {
-      setAuthError(formatStudentAuthError(err));
+      if (isMountedRef.current) {
+        setAuthError(formatStudentAuthError(err));
+      }
     } finally {
-      setSigningInProvider(null);
+      if (isMountedRef.current) {
+        setSigningInProvider(null);
+      }
     }
   };
 
@@ -114,13 +127,16 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   };
 
   const handleSignOutClick = async () => {
+    if (isSigningOut) return;
     setAuthError(null);
     setIsSigningOut(true);
     triggerLightHaptic();
     try {
       await onSignOutUser?.();
     } finally {
-      setIsSigningOut(false);
+      if (isMountedRef.current) {
+        setIsSigningOut(false);
+      }
     }
   };
 

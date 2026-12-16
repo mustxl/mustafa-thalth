@@ -4,12 +4,13 @@ import { BookOpen, Calculator, FileText, Lock, Settings } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type AppTab = 'chapters' | 'labs' | 'kalamiyat' | 'control';
+export type BottomNavPhase = 'visible' | 'translucent' | 'hidden';
 
 interface HeaderNavProps {
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
   isLimitedAccess?: boolean;
-  isMobileNavHidden?: boolean;
+  mobileNavPhase?: BottomNavPhase;
   onMobileNavInteraction?: () => void;
 }
 
@@ -29,9 +30,11 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   activeTab,
   onSelectTab,
   isLimitedAccess = false,
-  isMobileNavHidden = false,
+  mobileNavPhase = 'visible',
   onMobileNavInteraction,
 }) => {
+  const isMobileNavHidden = mobileNavPhase === 'hidden';
+  const isMobileNavTranslucent = mobileNavPhase === 'translucent';
   const isItemLocked = (id: AppTab): boolean =>
     isLimitedAccess && (id === 'labs' || id === 'kalamiyat');
 
@@ -107,10 +110,12 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
         aria-label="شريط التنقل السفلي"
         aria-hidden={isMobileNavHidden ? true : undefined}
         onPointerDown={() => onMobileNavInteraction?.()}
-        className={`md:hidden fixed bottom-2 left-2.5 right-2.5 z-40 rounded-2xl border glass-nav pb-safe transition-all duration-300 ease-out ${
+        className={`md:hidden fixed bottom-2 left-2.5 right-2.5 z-40 rounded-2xl border glass-nav pb-safe ${
           isMobileNavHidden
-            ? 'translate-y-[135%] opacity-0 pointer-events-none'
-            : 'translate-y-0 opacity-100'
+            ? 'translate-y-[135%] opacity-0 pointer-events-none transition-all duration-700 ease-in-out'
+            : isMobileNavTranslucent
+              ? 'translate-y-0 opacity-30 transition-all duration-500 ease-out'
+              : 'translate-y-0 opacity-100 transition-all duration-500 ease-out'
         }`}
       >
         <div className="grid grid-cols-4 items-center min-h-[3.5rem] px-1 py-0.5">

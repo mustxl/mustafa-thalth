@@ -4,6 +4,7 @@ import {
   PURCHASE_CODE_WHATSAPP_URL,
   SKIPPED_CODE_UID_SESSION_KEY,
   buildStudentInviteLink,
+  canAccessHiddenAdminEntry,
   clearSkippedCodeForUid,
   evaluateAccessCodeForUser,
   generateDeviceId,
@@ -39,6 +40,22 @@ test('isAdminEmail identifies administrator account case-insensitively', () => {
   assert.equal(isAdminEmail('  M2012811@GMAIL.COM '), true);
   assert.equal(isAdminEmail('student@gmail.com'), false);
   assert.equal(isAdminEmail(null), false);
+});
+
+test('canAccessHiddenAdminEntry allows only verified admin email', () => {
+  assert.equal(canAccessHiddenAdminEntry(null), false);
+  assert.equal(
+    canAccessHiddenAdminEntry({ email: 'student@gmail.com', emailVerified: true }),
+    false
+  );
+  assert.equal(
+    canAccessHiddenAdminEntry({ email: 'm2012811@gmail.com', emailVerified: false }),
+    false
+  );
+  assert.equal(
+    canAccessHiddenAdminEntry({ email: '  M2012811@gmail.com ', emailVerified: true }),
+    true
+  );
 });
 
 test('evaluateAccessCodeForUser activates unused codes, allows matching account+device, and blocks mismatched uid or deviceId', () => {

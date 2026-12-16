@@ -15,20 +15,23 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
   orderBy,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   serverTimestamp,
   setDoc,
   Timestamp,
   where,
   writeBatch,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   CONTROL_SLOTS_COUNT,
-  createEmptyControlSlots,
   sanitizeControlSlots,
   type ControlLinkSlot,
 } from './utils/controlLinks';
@@ -49,7 +52,24 @@ import {
 } from './utils/accessCodes';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -111,6 +131,7 @@ export function handleFirestoreError(
 }
 
 async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -122,54 +143,83 @@ async function testConnection(): Promise<void> {
 
 void testConnection();
 
+const CONTROL_LINKS_REFRESH_COOLDOWN_MS = 180_000;
+
 export function subscribeToControlLinks(
   onLinks: (links: ControlLinkSlot[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const slotsMap = new Map<number, ControlLinkSlot>();
-  for (const empty of createEmptyControlSlots()) {
-    slotsMap.set(empty.id, empty);
-  }
+  let cancelled = false;
+  let inFlight = false;
+  let lastFetchMs = 0;
 
-  const unsubscribes: Array<() => void> = [];
+  const fetchAllSlots = async (force = false) => {
+    if (cancelled || inFlight) return;
+    const now = Date.now();
+    if (!force && now - lastFetchMs < CONTROL_LINKS_REFRESH_COOLDOWN_MS) return;
 
-  for (let slotId = 1; slotId <= CONTROL_SLOTS_COUNT; slotId++) {
-    const path = `controlLinks/${slotId}`;
-    const ref = doc(db, 'controlLinks', String(slotId));
-    const unsub = onSnapshot(
-      ref,
-      (snap) => {
+    inFlight = true;
+    try {
+      const slotIndices = Array.from({ length: CONTROL_SLOTS_COUNT }, (_, idx) => idx + 1);
+      const snaps = await Promise.all(
+        slotIndices.map((slotId) => getDoc(doc(db, 'controlLinks', String(slotId))))
+      );
+      if (cancelled) return;
+
+      lastFetchMs = Date.now();
+      const ordered = snaps.map((snap, idx) => {
+        const slotId = idx + 1;
         if (snap.exists()) {
           const data = snap.data() as Record<string, unknown>;
-          slotsMap.set(slotId, {
+          return {
             id: slotId,
             url: typeof data.url === 'string' ? data.url : '',
             iconDataUrl: typeof data.iconDataUrl === 'string' ? data.iconDataUrl : '',
-          });
-        } else {
-          slotsMap.set(slotId, { id: slotId, url: '', iconDataUrl: '' });
+          };
         }
-        const ordered = Array.from({ length: CONTROL_SLOTS_COUNT }, (_, idx) => {
-          return slotsMap.get(idx + 1) ?? { id: idx + 1, url: '', iconDataUrl: '' };
-        });
-        onLinks(sanitizeControlSlots(ordered));
-      },
-      (error) => {
-        try {
-          handleFirestoreError(error, OperationType.GET, path);
-        } catch (wrapped) {
-          if (onError && wrapped instanceof Error) {
-            onError(wrapped);
-          }
+        return { id: slotId, url: '', iconDataUrl: '' };
+      });
+      onLinks(sanitizeControlSlots(ordered));
+    } catch (error) {
+      if (cancelled) return;
+      try {
+        handleFirestoreError(error, OperationType.GET, 'controlLinks');
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
         }
       }
-    );
-    unsubscribes.push(unsub);
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  void fetchAllSlots(true);
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void fetchAllSlots(false);
+    }
+  };
+
+  const handleOnline = () => {
+    void fetchAllSlots(false);
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
   }
 
   return () => {
-    for (const unsub of unsubscribes) {
-      unsub();
+    cancelled = true;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
     }
   };
 }
@@ -477,19 +527,35 @@ export async function verifyAndBindStudentAccess(
   candidateCodeInput: string | null,
   deviceId: string
 ): Promise<StudentAccessVerificationResult> {
+  if (user.emailVerified && isAdminEmail(user.email)) {
+    return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
+  }
+
+  const result = await verifyStudentBindingOrCode(user, candidateCodeInput, deviceId);
+  if (result.ok || result.reason !== 'code_required') {
+    return result;
+  }
+
+  // Fallback for Firestore-provisioned admins without saving an extra read for bound students
   if (user.emailVerified) {
-    if (isAdminEmail(user.email)) {
-      return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
-    }
     try {
       const adminSnap = await getDoc(doc(db, 'admins', user.uid));
       if (adminSnap.exists()) {
         return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
       }
     } catch {
-      // Non-admin users or offline errors fall through to standard student code check
+      // Non-admin users or offline errors fall back to code_required result
     }
   }
+
+  return result;
+}
+
+async function verifyStudentBindingOrCode(
+  user: User,
+  candidateCodeInput: string | null,
+  deviceId: string
+): Promise<StudentAccessVerificationResult> {
 
   const trimmedInput = candidateCodeInput?.trim() ?? '';
   const candidateCode = trimmedInput ? normalizeAccessCode(trimmedInput) : '';

@@ -59,11 +59,12 @@ import {
 } from '../utils/announcements';
 import {
   buildStudentInviteLink,
+  canAccessHiddenAdminEntry,
   generateRandomAccessCode,
   normalizeAccessCode,
   type AccessCodeRecord,
 } from '../utils/accessCodes';
-import type { ColorThemeId } from '../utils/studyProgress';
+import type { ColorThemeId } from '../utils/progressStorage';
 import { triggerLightHaptic } from '../utils/haptics';
 
 interface ControlPanelViewProps {
@@ -107,6 +108,12 @@ const THEME_OPTIONS: Array<{
     name: 'الزمردي',
     description: 'مظهر أخضر متوازن',
     swatches: ['#047857', '#10b981', '#d1fae5'],
+  },
+  {
+    id: 'liquid',
+    name: 'آيفون ثلاثي الأبعاد',
+    description: 'زجاج شفاف متدرج وخلفية متحركة',
+    swatches: ['#60a5fa', '#a855f7', '#f9a8d4'],
   },
 ];
 
@@ -202,7 +209,8 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
   onLogout,
   onLinksUpdated,
 }) => {
-  // Hidden Admin Login Reveal (3 taps on "من نحن")
+  // Hidden Admin Login Reveal (3 taps on "من نحن", allowed only when signed in with verified admin email)
+  const canRevealAdminLogin = canAccessHiddenAdminEntry(firebaseUser);
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const aboutTapCountRef = useRef<number>(0);
   const aboutLastTapTimeRef = useRef<number>(0);
@@ -245,6 +253,15 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
   const [codeActionError, setCodeActionError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [busyCodeId, setBusyCodeId] = useState<string | null>(null);
+  const copyTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setDraftLinks(sanitizeControlSlots(links));
@@ -309,7 +326,9 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
             setSaveError(
               data.error || 'هذا الحساب غير مخوّل للدخول إلى قسم التحكم. تم تسجيل الخروج تلقائياً.'
             );
-            await signOutControlAdmin();
+            if (res.status === 401 || res.status === 403) {
+              await signOutControlAdmin();
+            }
           }
         }
       } catch {
@@ -324,7 +343,18 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
     };
   }, [authToken, firebaseUser]);
 
+  useEffect(() => {
+    if (!canRevealAdminLogin) {
+      setShowAdminLogin(false);
+      aboutTapCountRef.current = 0;
+    }
+  }, [canRevealAdminLogin]);
+
   const handleAboutHeadingTap = () => {
+    if (!canRevealAdminLogin) {
+      aboutTapCountRef.current = 0;
+      return;
+    }
     const now = Date.now();
     if (now - aboutLastTapTimeRef.current > 2500) {
       aboutTapCountRef.current = 0;
@@ -611,7 +641,11 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
     }
     if (copied) {
       setCopiedCode(code);
-      window.setTimeout(() => {
+      if (copyTimeoutRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyTimeoutRef.current);
+      }
+      copyTimeoutRef.current = window.setTimeout(() => {
+        copyTimeoutRef.current = null;
         setCopiedCode((prev) => (prev === code ? null : prev));
       }, 2000);
     } else {
@@ -890,11 +924,11 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
         </button>
       </div>
 
-      {/* 3 Color Themes Picker */}
+      {/* 4 Color Themes Picker */}
       <div className="space-y-2.5" data-testid="control-theme-picker">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
-            ثيمات الألوان (3 ثيمات)
+            ثيمات الألوان (4 ثيمات)
           </span>
           {isLimitedAccess && (
             <span
@@ -906,7 +940,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
             </span>
           )}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {THEME_OPTIONS.map((option) => {
             const isSelected = colorTheme === option.id;
             return (
@@ -976,16 +1010,20 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
       className="glass-panel rounded-2xl p-5 sm:p-6 space-y-3"
     >
       <h2
-        role="button"
-        tabIndex={0}
+        role={canRevealAdminLogin ? 'button' : undefined}
+        tabIndex={canRevealAdminLogin ? 0 : undefined}
         data-testid="control-about-heading"
-        onClick={handleAboutHeadingTap}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleAboutHeadingTap();
-          }
-        }}
+        onClick={canRevealAdminLogin ? handleAboutHeadingTap : undefined}
+        onKeyDown={
+          canRevealAdminLogin
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleAboutHeadingTap();
+                }
+              }
+            : undefined
+        }
         className="inline-block font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 select-none cursor-default focus:outline-none"
       >
         من نحن
@@ -1008,7 +1046,7 @@ export const ControlPanelView: React.FC<ControlPanelViewProps> = ({
         {studentAuthSection}
         {displaySettingsSection}
 
-        {showAdminLogin && (
+        {canRevealAdminLogin && showAdminLogin && (
           <div
             data-testid="control-admin-login-box"
             className="glass-panel rounded-2xl p-6 sm:p-7 space-y-5"
