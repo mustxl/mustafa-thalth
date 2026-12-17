@@ -1,14 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { CHAPTERS_DATA } from '../data/chapters';
 import {
   MALZAMA_COVER_PAGE,
+  evaluateMalzamaPageQuiz,
+  extractMalzamaPageQAs,
   getMalzamaChapterStartPage,
+  getMalzamaPage,
   replaceRomanGroupsWithArabic,
-  type MalzamaPageData,
-  type MalzamaPageQuizSummary,
-  type MalzamaVerbatimQA,
 } from '../data/malzama/index';
 import { triggerLightHaptic } from '../utils/haptics';
 import { BookOpen, CheckCircle2, Eye, EyeOff, ListOrdered, RotateCcw, X, XCircle } from 'lucide-react';
@@ -19,9 +19,6 @@ interface MalzamaPageModalProps {
   currentPageNum: number;
   activeChapterId: number;
   activeChapterTitle: string;
-  activePage: MalzamaPageData | undefined;
-  pageVerbatimQAs: MalzamaVerbatimQA[];
-  pageQuizSummary: MalzamaPageQuizSummary | null;
   malzamaAnswers: Record<string, string>;
   onClose: () => void;
   onJumpToPage: (pageNumber: number) => void;
@@ -35,9 +32,6 @@ export const MalzamaPageModal: React.FC<MalzamaPageModalProps> = ({
   currentPageNum,
   activeChapterId,
   activeChapterTitle,
-  activePage,
-  pageVerbatimQAs,
-  pageQuizSummary,
   malzamaAnswers,
   onClose,
   onJumpToPage,
@@ -56,6 +50,21 @@ export const MalzamaPageModal: React.FC<MalzamaPageModalProps> = ({
       setRevealedQAIds([]);
     }
   }, [isOpen, isCoverPage, currentPageNum]);
+
+  const activePage = useMemo(
+    () => (isOpen && !isCoverPage ? getMalzamaPage(currentPageNum) : undefined),
+    [currentPageNum, isCoverPage, isOpen]
+  );
+
+  const pageQuizSummary = useMemo(
+    () => (activePage ? evaluateMalzamaPageQuiz(activePage, malzamaAnswers) : null),
+    [activePage, malzamaAnswers]
+  );
+
+  const pageVerbatimQAs = useMemo(
+    () => (isOpen && !isCoverPage ? extractMalzamaPageQAs(currentPageNum) : []),
+    [currentPageNum, isCoverPage, isOpen]
+  );
 
   if (typeof document === 'undefined') return null;
 

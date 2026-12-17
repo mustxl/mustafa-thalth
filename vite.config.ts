@@ -142,11 +142,32 @@ export default defineConfig(() => {
             ) {
               return 'react-vendor';
             }
+            if (id.includes('@firebase/firestore/dist/common-')) {
+              return 'firebase-firestore-engine';
+            }
+            if (
+              id.includes('node_modules/@firebase/firestore') ||
+              id.includes('node_modules/firebase/firestore')
+            ) {
+              return 'firebase-firestore';
+            }
+            if (
+              id.includes('node_modules/@firebase/auth') ||
+              id.includes('node_modules/firebase/auth')
+            ) {
+              return 'firebase-auth';
+            }
             if (id.includes('node_modules/firebase/') || id.includes('node_modules/@firebase/')) {
-              return 'firebase';
+              return 'firebase-core';
             }
             if (id.includes('node_modules/motion/') || id.includes('node_modules/framer-motion/')) {
               return 'motion';
+            }
+            if (id.includes('src/data/malzama/pagesPart1')) {
+              return 'malzama-ch1-4';
+            }
+            if (id.includes('src/data/malzama/pagesPart2')) {
+              return 'malzama-ch5-9';
             }
             return undefined;
           },

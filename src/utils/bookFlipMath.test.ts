@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeBookFlipDrag, computeCylindricalPageCurl } from './bookFlipMath';
+import {
+  computeBookFlipDrag,
+  computeCylindricalPageCurl,
+} from './bookFlipMath';
 
-test('computeBookFlipDrag maps left-to-right finger drag to 0..180 deg forward page curl', () => {
+test('computeBookFlipDrag maps left-to-right finger drag to 0..178 deg forward page curl', () => {
   const start = computeBookFlipDrag({
     dx: 0,
     elapsedMs: 100,
@@ -15,39 +18,61 @@ test('computeBookFlipDrag maps left-to-right finger drag to 0..180 deg forward p
   assert.equal(start.shouldCommit, false);
 
   const mid = computeBookFlipDrag({
-    dx: 180, // 180 / (500 * 0.72 = 360) = 0.5
+    dx: 190, // 190 / (500 * 0.76 = 380) = 0.5
     elapsedMs: 300,
     stageWidth: 500,
     direction: 1,
     canTurn: true,
   });
   assert.equal(mid.progress, 0.5);
-  assert.equal(mid.angleDeg, 88);
+  assert.equal(mid.angleDeg, 89);
   assert.equal(mid.shouldCommit, true);
 });
 
-test('computeBookFlipDrag maps right-to-left finger drag to 180..0 deg backward page return', () => {
+test('computeBookFlipDrag maps right-to-left finger drag to 174..0 deg backward page return', () => {
   const halfBack = computeBookFlipDrag({
-    dx: -180,
+    dx: -190,
     elapsedMs: 300,
     stageWidth: 500,
     direction: -1,
     canTurn: true,
   });
   assert.equal(halfBack.progress, 0.5);
-  assert.equal(halfBack.angleDeg, 88);
+  assert.equal(halfBack.angleDeg, 87);
   assert.equal(halfBack.shouldCommit, true);
 });
 
-test('computeBookFlipDrag commits on fast flicks even for short drag distance, and resists at boundaries', () => {
+test('computeBookFlipDrag commits on fast flicks even after thumb pause, cancels on pull-back, and resists at boundaries', () => {
   const flick = computeBookFlipDrag({
-    dx: 40,
-    elapsedMs: 60, // 0.66 px/ms >= 0.35
+    dx: 36,
+    elapsedMs: 60, // 0.60 px/ms >= 0.30
     stageWidth: 600,
     direction: 1,
     canTurn: true,
   });
   assert.equal(flick.shouldCommit, true);
+
+  // Thumb rests for 500ms before giving a quick 30px flick
+  const pauseThenFlick = computeBookFlipDrag({
+    dx: 30,
+    elapsedMs: 550,
+    stageWidth: 600,
+    direction: 1,
+    canTurn: true,
+    recentVelocityPxPerMs: 0.48,
+  });
+  assert.equal(pauseThenFlick.shouldCommit, true);
+
+  // User starts swiping forward then pulls back before releasing
+  const pullBackCancel = computeBookFlipDrag({
+    dx: 85,
+    elapsedMs: 280,
+    stageWidth: 600,
+    direction: 1,
+    canTurn: true,
+    recentVelocityPxPerMs: -0.35,
+  });
+  assert.equal(pullBackCancel.shouldCommit, false);
 
   const slowTiny = computeBookFlipDrag({
     dx: 20,
@@ -55,6 +80,7 @@ test('computeBookFlipDrag commits on fast flicks even for short drag distance, a
     stageWidth: 600,
     direction: 1,
     canTurn: true,
+    recentVelocityPxPerMs: 0.05,
   });
   assert.equal(slowTiny.shouldCommit, false);
 
@@ -101,3 +127,17 @@ test('computeCylindricalPageCurl curls outer edge into a 3D cylinder with sheen 
   assert.equal(flippedEnd.strips[11].worldAngleDeg, 180);
   assert.ok(flippedEnd.underShadowOpacity < 0.001);
 });
+
+test('computeCylindricalPageCurl supports lightweight 8-strip mobile cylinder cleanly', () => {
+  const curl = computeCylindricalPageCurl(0.28, 8);
+  assert.equal(curl.strips.length, 8);
+  assert.ok(curl.strips[0].worldAngleDeg <= 10);
+  assert.ok(curl.strips[7].worldAngleDeg > 190);
+  assert.ok(curl.underShadowOpacity > 0.15);
+
+  const settled = computeCylindricalPageCurl(1, 8);
+  assert.equal(settled.spineAngleDeg, 180);
+  assert.equal(settled.curlWrapDeg, 0);
+  assert.equal(settled.strips[7].worldAngleDeg, 180);
+});
+

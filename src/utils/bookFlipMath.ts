@@ -18,9 +18,11 @@ export function computeBookFlipDrag(params: {
   stageWidth: number;
   direction: BookFlipDirection;
   canTurn: boolean;
+  recentVelocityPxPerMs?: number;
 }): FlipDragResult {
-  const { dx, elapsedMs, stageWidth, direction, canTurn } = params;
-  const effectiveSpan = Math.max(220, stageWidth * 0.72);
+  const { dx, elapsedMs, stageWidth, direction, canTurn, recentVelocityPxPerMs } = params;
+  // Responsive curl span (~240-410px) so the 3D cylinder tracks finger speed naturally
+  const effectiveSpan = Math.min(410, Math.max(240, stageWidth * 0.76));
   const directionalDistance = direction === 1 ? Math.max(0, dx) : Math.max(0, -dx);
 
   if (!canTurn) {
@@ -35,9 +37,20 @@ export function computeBookFlipDrag(params: {
   }
 
   const progress = Math.max(0, Math.min(1, directionalDistance / effectiveSpan));
-  const angleDeg = direction === 1 ? progress * 176 : (1 - progress) * 176;
-  const velocityPxPerMs = directionalDistance / Math.max(16, elapsedMs);
-  const shouldCommit = progress >= 0.22 || (velocityPxPerMs >= 0.35 && directionalDistance >= 28);
+  const angleDeg = direction === 1 ? progress * 178 : (1 - progress) * 174;
+  const averageVelocity = directionalDistance / Math.max(16, elapsedMs);
+  const directionalRecentVelocity =
+    typeof recentVelocityPxPerMs === 'number'
+      ? direction === 1
+        ? recentVelocityPxPerMs
+        : -recentVelocityPxPerMs
+      : averageVelocity;
+
+  const isPullingBack =
+    typeof recentVelocityPxPerMs === 'number' && directionalRecentVelocity < -0.22 && progress < 0.55;
+  const isFastFlick =
+    (directionalRecentVelocity >= 0.24 || averageVelocity >= 0.3) && directionalDistance >= 22;
+  const shouldCommit = !isPullingBack && (progress >= 0.16 || isFastFlick);
 
   return {
     progress,
@@ -95,15 +108,15 @@ export function computeCylindricalPageCurl(
   const count = Math.max(4, Math.round(numStrips));
   const t = clamp01(rawProgress);
 
-  // Spine remains pinned initially while the outer edge rolls into a cylinder, then flips over
-  const spineAngleDeg = 180 * smoothstep(0.22, 0.98, t);
+  // Spine remains pinned initially while the outer edge rolls cleanly into a cylinder, then swings over
+  const spineAngleDeg = 180 * smoothstep(0.26, 0.98, t);
 
   // Peel front sweeps from outer left edge (u=0.95) inward toward spine (u=0.04)
-  const peelStartU = 0.95 - 0.91 * smoothstep(0.0, 0.54, t);
+  const peelStartU = 0.95 - 0.91 * smoothstep(0.0, 0.52, t);
 
-  // Cylindrical wrap arc peaks at ~235 deg then uncurls cleanly as sheet lands at 180 deg
-  const curlEnvelope = smoothstep(0.0, 0.2, t) * (1 - smoothstep(0.58, 0.98, t));
-  const curlWrapDeg = 235 * curlEnvelope;
+  // Cylindrical wrap arc peaks at ~228 deg early and unwinds smoothly so the rolled tube stays above z=0
+  const curlEnvelope = smoothstep(0.0, 0.18, t) * (1 - smoothstep(0.38, 0.92, t));
+  const curlWrapDeg = 228 * curlEnvelope;
 
   const strips: CylindricalStripPose[] = [];
   let prevWorldAngle = 0;

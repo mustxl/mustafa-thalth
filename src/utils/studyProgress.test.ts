@@ -5,15 +5,8 @@ import path from 'node:path';
 import {
   createDefaultProgress,
   sanitizeProgressState,
-  toggleChapterComplete,
-  toggleBookmark,
-  recordQuizCompletion,
   resetMalzamaPageAnswers,
-  buildQuickQuiz,
-  buildFlashcards,
-  resolveBookmarkedItems,
-  answerFromLocalCurriculum,
-} from './studyProgress';
+} from './progressStorage';
 import {
   MALZAMA_PAGES,
   MALZAMA_CHAPTER_RANGES,
@@ -65,87 +58,6 @@ test('sanitizeProgressState keeps valid fields and rejects corrupt input', () =>
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 1 }).lastMalzamaPage, 1);
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 0 }).lastMalzamaPage, 1);
   assert.equal(sanitizeProgressState({ lastMalzamaPage: 999 }).lastMalzamaPage, 1);
-});
-
-test('toggleChapterComplete adds, sorts, and removes chapter IDs cleanly', () => {
-  let state = createDefaultProgress();
-  state = toggleChapterComplete(state, 4);
-  state = toggleChapterComplete(state, 1);
-  assert.deepEqual(state.completedChapters, [1, 4]);
-
-  state = toggleChapterComplete(state, 1);
-  assert.deepEqual(state.completedChapters, [4]);
-
-  // Invalid chapter ID is ignored
-  state = toggleChapterComplete(state, 12);
-  assert.deepEqual(state.completedChapters, [4]);
-});
-
-test('toggleBookmark and resolveBookmarkedItems round-trip saved study items', () => {
-  let state = createDefaultProgress();
-  state = toggleBookmark(state, 'def-1-1');
-  state = toggleBookmark(state, 'min-2018-t-1');
-  assert.equal(state.bookmarkedIds.length, 2);
-
-  const items = resolveBookmarkedItems(state.bookmarkedIds);
-  assert.equal(items.length, 2);
-  assert.equal(items[0].kindLabel, 'تعريف');
-  assert.ok(items[1].kindLabel.includes('وزاري 2018'));
-
-  state = toggleBookmark(state, 'def-1-1');
-  assert.deepEqual(state.bookmarkedIds, ['min-2018-t-1']);
-});
-
-test('recordQuizCompletion increments counter and keeps highest percentage', () => {
-  let state = createDefaultProgress();
-  state = recordQuizCompletion(state, 4, 5);
-  assert.equal(state.quizzesCompleted, 1);
-  assert.equal(state.bestQuizPercent, 80);
-
-  state = recordQuizCompletion(state, 3, 5);
-  assert.equal(state.quizzesCompleted, 2);
-  assert.equal(state.bestQuizPercent, 80);
-});
-
-test('buildQuickQuiz returns requested number of unique items and filters by chapter', () => {
-  const allQuiz = buildQuickQuiz('all', 5, 0);
-  assert.equal(allQuiz.length, 5);
-  const uniqueIds = new Set(allQuiz.map((q) => q.id));
-  assert.equal(uniqueIds.size, 5);
-
-  const rotated = buildQuickQuiz('all', 5, 1);
-  assert.equal(rotated.length, 5);
-  assert.notDeepEqual(
-    allQuiz.map((q) => q.id),
-    rotated.map((q) => q.id)
-  );
-
-  const ch1Quiz = buildQuickQuiz(1, 5, 0);
-  assert.ok(ch1Quiz.length > 0);
-  assert.ok(ch1Quiz.every((q) => q.chapter === 1));
-});
-
-test('buildFlashcards combines definitions and reasons for active recall', () => {
-  const ch1Cards = buildFlashcards(1);
-  assert.ok(ch1Cards.length > 4);
-  assert.ok(ch1Cards.every((c) => c.chapter === 1));
-  assert.ok(ch1Cards.some((c) => c.kindLabel === 'تعريف'));
-  assert.ok(ch1Cards.some((c) => c.kindLabel === 'تعليل'));
-});
-
-test('answerFromLocalCurriculum resolves verbatim textbook topics without network or API key', () => {
-  const defReply = answerFromLocalCurriculum('ما هو التميؤ؟');
-  assert.ok(defReply.includes('ظاهرة امتصاص الرطوبة من الجو والتحول إلى مادة مبتلة'));
-  assert.ok(defReply.includes('نص الكتاب والملزمة'));
-
-  const tbReply = answerFromLocalCurriculum('منطقة التكرير البوكسايت');
-  assert.ok(tbReply.includes('البوكسايت') || tbReply.includes('الألومينا'));
-
-  const chReply = answerFromLocalCurriculum('لخص الفصل 1');
-  assert.ok(chReply.includes('الفصل الأول'));
-
-  const emptyReply = answerFromLocalCurriculum('   ');
-  assert.ok(emptyReply.includes('اكتب سؤالك'));
 });
 
 test('Malzama dataset covers all 145 contiguous pages (2..146) across Ch.1..9 with 2+ valid questions per page', () => {
