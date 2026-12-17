@@ -1476,8 +1476,6 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         onPointerCancel={(e) => finishPointerDrag(e, true)}
         onLostPointerCapture={(e) => finishPointerDrag(e, false)}
         style={{
-          isolation: 'isolate',
-          contain: 'layout style',
           touchAction: isFullWidthScrollMode ? 'pan-y' : 'none',
           overscrollBehaviorX: 'contain',
         }}
@@ -1495,7 +1493,6 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             data-testid="malzama-original-page"
             style={{
               ...(isWideLandscape ? widthZoomStyle : { width: '100%' }),
-              transformPerspective: 1650,
               rotateY: resistAngle,
               transformOrigin: 'right center',
             }}
@@ -1592,7 +1589,6 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             >
               <motion.div
                 style={{
-                  transformPerspective: 1650,
                   rotateY: resistAngle,
                   transformOrigin: 'right center',
                 }}

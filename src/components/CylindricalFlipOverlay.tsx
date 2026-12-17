@@ -13,9 +13,10 @@ interface CylindricalFlipOverlayProps {
 
 export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = React.memo(
   ({ turnId, imgSrc, perspectiveOriginY, flipAngle }) => {
-    const flipSheetRef = useRef<HTMLDivElement | null>(null);
     const underShadowRef = useRef<HTMLDivElement | null>(null);
     const stripRefs = useRef<(HTMLDivElement | null)[]>([]);
+    const frontFaceRefs = useRef<(HTMLDivElement | null)[]>([]);
+    const backFaceRefs = useRef<(HTMLDivElement | null)[]>([]);
     const frontSheenRefs = useRef<(HTMLDivElement | null)[]>([]);
     const frontShadeRefs = useRef<(HTMLDivElement | null)[]>([]);
     const backSheenRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -35,15 +36,15 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
       const rawT = Math.max(0, Math.min(1, angleDeg / 180));
       const frame = computeCylindricalPageCurl(rawT, CURL_STRIP_COUNT);
 
-      const fadeStart = 0.84;
+      const fadeStart = 0.86;
       const edgeFade =
         rawT <= fadeStart
           ? 1
           : Math.max(0, 1 - Math.pow((rawT - fadeStart) / (1 - fadeStart), 1.4));
 
-      if (flipSheetRef.current && Math.abs(edgeFade - lastSheetOpacityRef.current) > 0.004) {
+      const shouldUpdateLeafOpacity = Math.abs(edgeFade - lastSheetOpacityRef.current) > 0.004;
+      if (shouldUpdateLeafOpacity) {
         lastSheetOpacityRef.current = edgeFade;
-        flipSheetRef.current.style.opacity = edgeFade.toFixed(3);
       }
 
       if (underShadowRef.current) {
@@ -60,6 +61,8 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
         }
       }
 
+      const leafOpacityStr = edgeFade >= 0.998 ? '' : edgeFade.toFixed(3);
+
       for (let i = 0; i < frame.strips.length; i++) {
         const strip = frame.strips[i];
         const stripEl = stripRefs.current[i];
@@ -70,6 +73,13 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
         ) {
           lastAnglesRef.current[i] = angle;
           stripEl.style.transform = `rotateY(${angle.toFixed(2)}deg)`;
+        }
+
+        if (shouldUpdateLeafOpacity) {
+          const fFace = frontFaceRefs.current[i];
+          if (fFace) fFace.style.opacity = leafOpacityStr;
+          const bFace = backFaceRefs.current[i];
+          if (bFace) bFace.style.opacity = leafOpacityStr;
         }
 
         const fSheenEl = frontSheenRefs.current[i];
@@ -111,30 +121,12 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
 
       applyCurlToDom(flipAngle.get());
 
-      let pendingAngle: number | null = null;
-      let rafId: number | null = null;
-
-      const flushFrame = () => {
-        rafId = null;
-        if (pendingAngle !== null) {
-          const angle = pendingAngle;
-          pendingAngle = null;
-          applyCurlToDom(angle);
-        }
-      };
-
       const unsub = flipAngle.on('change', (latest) => {
-        pendingAngle = latest;
-        if (rafId === null && typeof window !== 'undefined') {
-          rafId = window.requestAnimationFrame(flushFrame);
-        }
+        applyCurlToDom(latest);
       });
 
       return () => {
         unsub();
-        if (rafId !== null && typeof window !== 'undefined') {
-          window.cancelAnimationFrame(rafId);
-        }
       };
     }, [turnId, applyCurlToDom, flipAngle]);
 
@@ -155,19 +147,25 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
             right: isRootStrip ? 0 : '100%',
             width: isRootStrip ? `${(100 / CURL_STRIP_COUNT).toFixed(4)}%` : '100%',
             transformOrigin: 'right center',
+            WebkitTransformOrigin: 'right center',
             transformStyle: 'preserve-3d',
+            WebkitTransformStyle: 'preserve-3d',
             willChange: 'transform',
           }}
           className="pointer-events-none"
         >
-          {/* Front Printed Slice (no CSS filter passes inside animated 3D strips) */}
+          {/* Front Printed Slice (leaf node: sibling of nested child strip so opacity never flattens 3D) */}
           <div
+            ref={(el) => {
+              frontFaceRefs.current[index] = el;
+            }}
             style={{
               position: 'absolute',
               top: 0,
               bottom: 0,
-              left: '-0.35px',
-              right: '-0.35px',
+              left: '-0.5px',
+              right: '-0.5px',
+              transform: 'translateZ(0.1px)',
               backfaceVisibility: 'hidden',
               WebkitBackfaceVisibility: 'hidden',
             }}
@@ -178,7 +176,7 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
               alt=""
               aria-hidden="true"
               loading="eager"
-              decoding="async"
+              decoding="sync"
               draggable={false}
               style={{
                 position: 'absolute',
@@ -213,15 +211,18 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
 
           {/* Rolled Paper Back Face */}
           <div
+            ref={(el) => {
+              backFaceRefs.current[index] = el;
+            }}
             style={{
               position: 'absolute',
               top: 0,
               bottom: 0,
-              left: '-0.35px',
-              right: '-0.35px',
+              left: '-0.5px',
+              right: '-0.5px',
               backfaceVisibility: 'hidden',
               WebkitBackfaceVisibility: 'hidden',
-              transform: 'rotateY(180deg)',
+              transform: 'rotateY(180deg) translateZ(0.1px)',
               background:
                 'linear-gradient(90deg, #eef2f7 0%, #f8fafc 48%, #e2e8f0 100%)',
             }}
@@ -270,22 +271,33 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
           />
         </div>
 
+        {/* Camera wrapper without preserve-3d keeps the projected 3D cylinder strictly above underPage (z-[2]) */}
         <div
-          ref={flipSheetRef}
           key={`cylinder-${turnId}`}
           data-testid="malzama-3d-flip-sheet"
           aria-hidden="true"
           style={{
             perspective: '1450px',
+            WebkitPerspective: '1450px',
             perspectiveOrigin: `50% ${perspectiveOriginY.toFixed(1)}%`,
-            transformStyle: 'preserve-3d',
-            willChange: 'opacity',
+            WebkitPerspectiveOrigin: `50% ${perspectiveOriginY.toFixed(1)}%`,
           }}
           className="pointer-events-none absolute inset-0 z-[15]"
         >
-          {renderStrip(0)}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              transformStyle: 'preserve-3d',
+              WebkitTransformStyle: 'preserve-3d',
+            }}
+            className="pointer-events-none"
+          >
+            {renderStrip(0)}
+          </div>
         </div>
       </>
     );
   }
 );
+
