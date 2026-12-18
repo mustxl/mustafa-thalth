@@ -155,6 +155,7 @@ export function subscribeToControlLinks(
 
   const fetchAllSlots = async (force = false) => {
     if (cancelled || inFlight) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const now = Date.now();
     if (!force && now - lastFetchMs < CONTROL_LINKS_REFRESH_COOLDOWN_MS) return;
 

@@ -412,7 +412,11 @@ export default function App() {
           if (nextTab) {
             setVisitedTabs((prev) => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
             setActiveTab(nextTab);
-            window.scrollTo({ top: 0, behavior: 'auto' });
+            try {
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            } catch {
+              window.scrollTo(0, 0);
+            }
           }
           return null;
         }
@@ -444,7 +448,11 @@ export default function App() {
       setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
       setActiveTab(tab);
       if (tab !== 'chapters') {
-        window.scrollTo({ top: 0, behavior: 'auto' });
+        try {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        } catch {
+          window.scrollTo(0, 0);
+        }
       }
     },
     [handleExitMalzamaFullscreen, handleRequestUnlock, isLimitedAccess, isMalzamaFullscreen]

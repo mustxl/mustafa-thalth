@@ -92,7 +92,7 @@ test('Malzama dataset covers all 145 contiguous pages (2..146) across Ch.1..9 wi
   }
 
   const coverImagePath = getMalzamaPageImage(1);
-  assert.equal(coverImagePath, '/assets/aistudio/image_dd4c1d1d.png');
+  assert.equal(coverImagePath, '/cover.webp');
   const coverDiskPath = path.resolve(process.cwd(), 'public', coverImagePath.replace(/^\//, ''));
   assert.ok(fs.existsSync(coverDiskPath), 'Malzama cover image missing');
 

@@ -133,8 +133,9 @@ export const ChannelFeedModal: React.FC<ChannelFeedModalProps> = ({
 
                 <div className="relative w-10 h-10 rounded-full overflow-hidden border border-sky-300/60 dark:border-sky-700/60 bg-sky-600 text-white flex items-center justify-center shrink-0">
                   <img
-                    src="/assets/aistudio/image_dd4c1d1d.png"
+                    src="/cover.webp"
                     alt="قناة الأستاذ مصطفى الأعرجي"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                     onError={(e) => {

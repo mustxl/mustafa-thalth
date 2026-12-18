@@ -393,8 +393,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   }, [currentPageNum, preloadPageImage]);
 
   useEffect(() => {
-    if (isFullWidthScrollMode) {
-      stageRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    if (isFullWidthScrollMode && stageRef.current) {
+      if (typeof stageRef.current.scrollTo === 'function') {
+        stageRef.current.scrollTo({ top: 0, behavior: 'auto' });
+      } else {
+        stageRef.current.scrollTop = 0;
+      }
     }
   }, [currentPageNum, isFullWidthScrollMode]);
 

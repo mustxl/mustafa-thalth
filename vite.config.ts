@@ -51,9 +51,15 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/assets\//,
+            /^\/malzama-(?:pages|diagrams)\//,
+            /\/[^/?]+\.[^/]+$/,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -84,7 +90,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/malzama-(?:pages|diagrams)\/.*\.(?:jpg|jpeg|png|webp)$/i,
+              urlPattern: /(?:\/cover\.webp$|\/malzama-(?:pages|diagrams)\/.*\.(?:jpg|jpeg|png|webp)$)/i,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'malzama-pages-cache',
@@ -132,6 +138,8 @@ export default defineConfig(() => {
       include: ['react', 'react-dom', 'react/jsx-runtime', 'motion/react', 'lucide-react'],
     },
     build: {
+      target: ['es2020', 'chrome87', 'safari14'],
+      chunkSizeWarningLimit: 600,
       rollupOptions: {
         output: {
           manualChunks(id) {

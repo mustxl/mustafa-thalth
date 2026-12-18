@@ -31,7 +31,7 @@ export function clampMalzamaViewerPage(pageNumber: number): number {
 export function getMalzamaPageImage(pageNumber: number): string {
   const safe = clampMalzamaViewerPage(pageNumber);
   if (safe === MALZAMA_COVER_PAGE) {
-    return '/assets/aistudio/image_dd4c1d1d.png';
+    return '/cover.webp';
   }
   return `/malzama-pages/page-${safe}.jpg`;
 }
