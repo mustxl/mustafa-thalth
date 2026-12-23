@@ -1838,19 +1838,24 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         </div>
       )}
 
-      {/* Subtle Bottom Grabber Handle to Restore Hidden Bottom Navigation Anytime */}
+      {/* Subtle Bottom-Corner Handle to Restore Hidden Bottom Navigation Without Covering Page Number */}
       {isBottomNavHidden && (!isWideLandscape || isFullscreenMode) && (
         <button
           type="button"
+          dir="rtl"
           data-testid="malzama-restore-bottom-nav-btn"
-          aria-label="إظهار أزرار التنقل"
+          aria-label="انقر أو اضغط للمزيد من الخيارات"
+          title="انقر أو اضغط للمزيد من الخيارات"
           onClick={() => {
             triggerLightHaptic();
             onRevealBottomNav?.();
           }}
-          className="fixed bottom-1 left-1/2 -translate-x-1/2 z-30 min-w-[76px] min-h-[26px] flex items-end justify-center pb-1 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"
+          className="fixed bottom-2 right-2 z-30 min-h-[28px] sm:min-h-[32px] px-2.5 sm:px-3 py-1 rounded-full glass-nav border border-white/70 dark:border-white/20 opacity-90 hover:opacity-100 shadow-sm flex items-center justify-center whitespace-nowrap transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"
         >
-          <span className="w-14 h-1.5 rounded-full bg-slate-500/55 dark:bg-slate-300/55 shadow-xs" />
+          <span className="text-[10px] sm:text-[11px] font-bold leading-none text-slate-700 dark:text-slate-100">
+            <span className="sm:hidden">اضغط للمزيد ▴</span>
+            <span className="hidden sm:inline">انقر أو اضغط للمزيد من الخيارات ▴</span>
+          </span>
         </button>
       )}
 
