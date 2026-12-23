@@ -95,8 +95,8 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'malzama-pages-cache',
                 expiration: {
-                  maxEntries: 220,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                  maxEntries: 240,
+                  maxAgeSeconds: 60 * 60 * 24 * 180,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

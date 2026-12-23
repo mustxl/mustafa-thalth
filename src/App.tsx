@@ -43,6 +43,11 @@ import {
   setPendingSessionCode,
 } from './utils/accessCodes';
 import {
+  clearVerifiedOfflineGrant,
+  hasVerifiedOfflineGrant,
+  saveVerifiedOfflineGrant,
+} from './utils/offlineMalzama';
+import {
   loadProgressFromStorage,
   saveProgressToStorage,
   resetMalzamaPageAnswers,
@@ -160,6 +165,7 @@ export default function App() {
         setUnlockModalState(null);
         setActiveTab('chapters');
         clearSkippedCodeForUid();
+        clearVerifiedOfflineGrant();
         setPendingSessionCode(null);
         const recaptured = captureAccessCodeFromUrl();
         pendingAccessCodeRef.current = recaptured;
@@ -179,11 +185,22 @@ export default function App() {
     const codeForAttempt = pendingAccessCodeRef.current;
 
     const runVerification = async () => {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine === false &&
+        !codeForAttempt &&
+        hasVerifiedOfflineGrant(firebaseUser.uid, deviceId)
+      ) {
+        setAccessState('granted');
+        setAccessErrorMessage(null);
+        return;
+      }
       try {
         const result = await verifyAndBindStudentAccess(firebaseUser, codeForAttempt, deviceId);
         if (cancelled) return;
         if (result.ok) {
           clearSkippedCodeForUid();
+          saveVerifiedOfflineGrant(firebaseUser.uid, deviceId);
           setAccessState('granted');
           setAccessErrorMessage(null);
           pendingAccessCodeRef.current = null;
@@ -210,6 +227,16 @@ export default function App() {
         }
       } catch {
         if (cancelled) return;
+        if (
+          typeof navigator !== 'undefined' &&
+          navigator.onLine === false &&
+          !codeForAttempt &&
+          hasVerifiedOfflineGrant(firebaseUser.uid, deviceId)
+        ) {
+          setAccessState('granted');
+          setAccessErrorMessage(null);
+          return;
+        }
         setAccessState('denied');
         setAccessErrorMessage('تعذر التحقق من رمز التفعيل حالياً. تحقق من الاتصال بالإنترنت وحاول مجدداً.');
       }
@@ -403,6 +430,7 @@ export default function App() {
         const result = await verifyAndBindStudentAccess(firebaseUser, candidateCode, deviceId);
         if (result.ok) {
           clearSkippedCodeForUid();
+          saveVerifiedOfflineGrant(firebaseUser.uid, deviceId);
           setPendingSessionCode(null);
           setPendingAccessCode(null);
           setAccessErrorMessage(null);
@@ -740,6 +768,7 @@ export default function App() {
             <UnlockCodeModal
               isOpen={Boolean(unlockModalState)}
               lockedFeatureTitle={unlockModalState.title}
+              userUid={firebaseUser?.uid ?? null}
               onClose={() => setUnlockModalState(null)}
               onSubmitCode={handleSubmitUnlockCode}
             />

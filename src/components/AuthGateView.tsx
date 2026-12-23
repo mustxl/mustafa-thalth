@@ -17,9 +17,13 @@ import {
 import {
   PURCHASE_CODE_WHATSAPP_URL,
   captureAccessCodeFromUrl,
+  formatCodeLockoutMessage,
+  getCodeAttemptLockoutState,
   isValidAccessCodeFormat,
   normalizeAccessCode,
+  recordFailedCodeAttempt,
   setPendingSessionCode,
+  type CodeAttemptLockoutState,
 } from '../utils/accessCodes';
 import { triggerLightHaptic } from '../utils/haptics';
 
@@ -55,6 +59,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     if (controlledPendingCode) return controlledPendingCode;
     return captureAccessCodeFromUrl() ?? '';
   });
+  const [lockoutState, setLockoutState] = useState<CodeAttemptLockoutState>(() =>
+    getCodeAttemptLockoutState(signedInUser?.uid)
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -74,6 +81,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       setLocalCodeInput('');
     }
   }, [controlledPendingCode]);
+
+  useEffect(() => {
+    setLockoutState(getCodeAttemptLockoutState(signedInUser?.uid));
+  }, [signedInUser?.uid, accessErrorMessage]);
+
+  useEffect(() => {
+    if (!lockoutState.isLocked) return;
+    const timer = window.setInterval(() => {
+      const next = getCodeAttemptLockoutState(signedInUser?.uid);
+      setLockoutState(next);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutState.isLocked, signedInUser?.uid]);
 
   const normalizedCode = normalizeAccessCode(localCodeInput);
   const hasReadyValidCode = Boolean(normalizedCode && isValidAccessCodeFormat(normalizedCode));
@@ -121,8 +141,23 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const handleVerifySignedIn = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    const currentLock = getCodeAttemptLockoutState(signedInUser?.uid);
+    if (currentLock.isLocked) {
+      setLockoutState(currentLock);
+      return;
+    }
     if (localCodeInput.trim().length > 0 && !hasReadyValidCode) {
-      setAuthError('يرجى إدخال رمز تفعيل صحيح قبل المتابعة.');
+      const nextLock = recordFailedCodeAttempt(signedInUser?.uid);
+      setLockoutState(nextLock);
+      if (nextLock.isLocked) {
+        setAuthError(null);
+      } else {
+        const hint =
+          nextLock.remainingAttempts === 1
+            ? ' (محاولة أخيرة قبل الإيقاف لمدة 10 دقائق)'
+            : ` (المتبقي: ${nextLock.remainingAttempts} محاولات)`;
+        setAuthError(`يرجى إدخال رمز تفعيل صحيح قبل المتابعة.${hint}`);
+      }
       return;
     }
     triggerLightHaptic();
@@ -146,7 +181,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     }
   };
 
-  const displayedError = authError || accessErrorMessage;
+  const isCodeLocked = lockoutState.isLocked;
+  const displayedError = isCodeLocked
+    ? formatCodeLockoutMessage(lockoutState.remainingMs)
+    : authError || accessErrorMessage;
 
   return (
     <div
@@ -266,10 +304,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               type="text"
               dir="ltr"
               maxLength={64}
+              disabled={isCodeLocked}
               value={localCodeInput}
               onChange={(e) => handleCodeInputChange(e.target.value)}
               placeholder="CHEM3-XXXXXX"
-              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-white/75 dark:bg-slate-900/65 border border-white/85 dark:border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_4px_14px_rgba(15,23,42,0.06)] font-mono text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus)]"
+              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-white/75 dark:bg-slate-900/65 border border-white/85 dark:border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_4px_14px_rgba(15,23,42,0.06)] font-mono text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus)] disabled:opacity-60"
             />
           </div>
 
@@ -286,12 +325,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
               <button
                 type="submit"
-                disabled={isVerifyingAccess}
+                disabled={isVerifyingAccess || isCodeLocked}
                 data-testid="gate-verify-code-btn"
                 className="w-full min-h-[48px] px-5 py-3 rounded-2xl theme-btn-primary text-sm sm:text-base font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 transition-transform active:scale-[0.98]"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{isVerifyingAccess ? 'جارٍ التحقق من الرمز...' : 'الدخول بكود لفتح كل المميزات'}</span>
+                <span>
+                  {isVerifyingAccess
+                    ? 'جارٍ التحقق من الرمز...'
+                    : isCodeLocked
+                      ? 'انتظر 10 دقائق للمحاولة مجدداً'
+                      : 'الدخول بكود لفتح كل المميزات'}
+                </span>
               </button>
 
               {onSkipCode && (

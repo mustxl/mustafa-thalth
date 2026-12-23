@@ -43,10 +43,14 @@ import {
   type ChannelAnnouncement,
 } from './utils/announcements';
 import {
+  clearCodeAttemptLockout,
   evaluateAccessCodeForUser,
+  formatCodeLockoutMessage,
   isAdminEmail,
   isValidAccessCodeFormat,
   normalizeAccessCode,
+  recordFailedCodeAttempt,
+  getCodeAttemptLockoutState,
   setPendingSessionCode,
   type AccessCodeRecord,
 } from './utils/accessCodes';
@@ -521,7 +525,37 @@ export async function deleteAccessCodeFromFirestore(
 
 export type StudentAccessVerificationResult =
   | { ok: true; code: string; isAdminBypass?: boolean }
-  | { ok: false; reason: 'code_required' | 'not_found' | 'already_bound'; message: string };
+  | {
+      ok: false;
+      reason: 'code_required' | 'not_found' | 'already_bound' | 'rate_limited';
+      message: string;
+      lockedUntilMs?: number | null;
+    };
+
+function buildFailedCodeResult(
+  uid: string,
+  reason: 'not_found' | 'already_bound',
+  baseMessage: string
+): StudentAccessVerificationResult {
+  const nextState = recordFailedCodeAttempt(uid);
+  if (nextState.isLocked) {
+    return {
+      ok: false,
+      reason: 'rate_limited',
+      message: formatCodeLockoutMessage(nextState.remainingMs),
+      lockedUntilMs: nextState.lockedUntilMs,
+    };
+  }
+  const attemptsHint =
+    nextState.remainingAttempts === 1
+      ? ' (محاولة أخيرة قبل الإيقاف لمدة 10 دقائق)'
+      : ` (المتبقي: ${nextState.remainingAttempts} محاولات)`;
+  return {
+    ok: false,
+    reason,
+    message: `${baseMessage}${attemptsHint}`,
+  };
+}
 
 export async function verifyAndBindStudentAccess(
   user: User,
@@ -530,6 +564,19 @@ export async function verifyAndBindStudentAccess(
 ): Promise<StudentAccessVerificationResult> {
   if (user.emailVerified && isAdminEmail(user.email)) {
     return { ok: true, code: 'ADMIN_BYPASS', isAdminBypass: true };
+  }
+
+  const trimmedCandidate = candidateCodeInput?.trim() ?? '';
+  if (trimmedCandidate.length > 0) {
+    const lockState = getCodeAttemptLockoutState(user.uid);
+    if (lockState.isLocked) {
+      return {
+        ok: false,
+        reason: 'rate_limited',
+        message: formatCodeLockoutMessage(lockState.remainingMs),
+        lockedUntilMs: lockState.lockedUntilMs,
+      };
+    }
   }
 
   const result = await verifyStudentBindingOrCode(user, candidateCodeInput, deviceId);
@@ -562,11 +609,11 @@ async function verifyStudentBindingOrCode(
   const candidateCode = trimmedInput ? normalizeAccessCode(trimmedInput) : '';
 
   if (trimmedInput && !isValidAccessCodeFormat(candidateCode)) {
-    return {
-      ok: false,
-      reason: 'not_found',
-      message: 'رمز التفعيل غير صالح. تأكد من إدخال الرمز بشكل صحيح كما أرسله الأستاذ.',
-    };
+    return buildFailedCodeResult(
+      user.uid,
+      'not_found',
+      'رمز التفعيل غير صالح. تأكد من إدخال الرمز بشكل صحيح كما أرسله الأستاذ.'
+    );
   }
 
   if (candidateCode) {
@@ -589,11 +636,7 @@ async function verifyStudentBindingOrCode(
     });
 
     if (evalResult.action === 'deny') {
-      return {
-        ok: false,
-        reason: evalResult.reason,
-        message: evalResult.message,
-      };
+      return buildFailedCodeResult(user.uid, evalResult.reason, evalResult.message);
     }
 
     const bindingPath = `user_bindings/${user.uid}`;
@@ -618,6 +661,7 @@ async function verifyStudentBindingOrCode(
         handleFirestoreError(error, OperationType.WRITE, bindingPath);
       }
       setPendingSessionCode(null);
+      clearCodeAttemptLockout(user.uid);
       return { ok: true, code: candidateCode };
     }
 
@@ -667,6 +711,7 @@ async function verifyStudentBindingOrCode(
       });
       await batch.commit();
       setPendingSessionCode(null);
+      clearCodeAttemptLockout(user.uid);
       return { ok: true, code: candidateCode };
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, codePath);

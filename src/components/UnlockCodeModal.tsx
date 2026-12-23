@@ -3,14 +3,19 @@ import { createPortal } from 'react-dom';
 import { KeyRound, Lock, ShieldAlert, X } from 'lucide-react';
 import {
   PURCHASE_CODE_WHATSAPP_URL,
+  formatCodeLockoutMessage,
+  getCodeAttemptLockoutState,
   isValidAccessCodeFormat,
   normalizeAccessCode,
+  recordFailedCodeAttempt,
+  type CodeAttemptLockoutState,
 } from '../utils/accessCodes';
 import { triggerLightHaptic } from '../utils/haptics';
 
 interface UnlockCodeModalProps {
   isOpen: boolean;
   lockedFeatureTitle: string | null;
+  userUid?: string | null;
   onClose: () => void;
   onSubmitCode: (code: string) => Promise<string | null>;
 }
@@ -18,16 +23,21 @@ interface UnlockCodeModalProps {
 export const UnlockCodeModal: React.FC<UnlockCodeModalProps> = ({
   isOpen,
   lockedFeatureTitle,
+  userUid = null,
   onClose,
   onSubmitCode,
 }) => {
   const [codeInput, setCodeInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [lockoutState, setLockoutState] = useState<CodeAttemptLockoutState>(() =>
+    getCodeAttemptLockoutState(userUid)
+  );
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
+    setLockoutState(getCodeAttemptLockoutState(userUid));
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSubmitting) {
         onClose();
@@ -35,16 +45,47 @@ export const UnlockCodeModal: React.FC<UnlockCodeModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
+  }, [isOpen, isSubmitting, onClose, userUid]);
+
+  useEffect(() => {
+    if (!isOpen || !lockoutState.isLocked) return;
+    const timer = window.setInterval(() => {
+      setLockoutState(getCodeAttemptLockoutState(userUid));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, lockoutState.isLocked, userUid]);
 
   if (!isOpen || typeof document === 'undefined') return null;
+
+  const isCodeLocked = lockoutState.isLocked;
+  const displayedError = isCodeLocked
+    ? formatCodeLockoutMessage(lockoutState.remainingMs)
+    : errorMsg;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    const currentLock = getCodeAttemptLockoutState(userUid);
+    if (currentLock.isLocked) {
+      setLockoutState(currentLock);
+      return;
+    }
+    const rawTrimmed = codeInput.trim();
     const normalized = normalizeAccessCode(codeInput);
-    if (!normalized || !isValidAccessCodeFormat(normalized)) {
+    if (!rawTrimmed) {
       setErrorMsg('يرجى إدخال رمز تفعيل صحيح أولاً.');
+      return;
+    }
+    if (!normalized || !isValidAccessCodeFormat(normalized)) {
+      const nextLock = recordFailedCodeAttempt(userUid);
+      setLockoutState(nextLock);
+      if (!nextLock.isLocked) {
+        const hint =
+          nextLock.remainingAttempts === 1
+            ? ' (محاولة أخيرة قبل الإيقاف لمدة 10 دقائق)'
+            : ` (المتبقي: ${nextLock.remainingAttempts} محاولات)`;
+        setErrorMsg(`يرجى إدخال رمز تفعيل صحيح أولاً.${hint}`);
+      }
       return;
     }
 
@@ -52,6 +93,8 @@ export const UnlockCodeModal: React.FC<UnlockCodeModalProps> = ({
     triggerLightHaptic();
     try {
       const resultError = await onSubmitCode(normalized);
+      const nextLock = getCodeAttemptLockoutState(userUid);
+      setLockoutState(nextLock);
       if (resultError) {
         setErrorMsg(resultError);
       } else {
@@ -108,7 +151,7 @@ export const UnlockCodeModal: React.FC<UnlockCodeModalProps> = ({
         </div>
 
         <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-          لفتح قسم المسائل، وقسم الكلاميات، وتغيير الثيمات، وإشعارات المشرف، أدخل كود التفعيل واضغط{' '}
+          لفتح قسم المسائل، وقسم الكلاميات، وتغيير الثيمات، وإشعارات المشرف، وتحميل الملزمة بدون إنترنت، أدخل كود التفعيل واضغط{' '}
           <strong>موافق</strong>، أو قم بشراء الكود مباشرة:
         </p>
 
@@ -127,34 +170,39 @@ export const UnlockCodeModal: React.FC<UnlockCodeModalProps> = ({
               type="text"
               dir="ltr"
               maxLength={64}
+              disabled={isCodeLocked || isSubmitting}
               value={codeInput}
               onChange={(e) => {
                 setCodeInput(normalizeAccessCode(e.target.value));
                 setErrorMsg(null);
               }}
               placeholder="CHEM3-XXXXXX"
-              className="w-full min-h-[46px] px-3.5 rounded-xl glass-subtle border font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus)]"
+              className="w-full min-h-[46px] px-3.5 rounded-xl glass-subtle border font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus)] disabled:opacity-60"
             />
           </div>
 
-          {errorMsg && (
+          {displayedError && (
             <div
               role="alert"
               data-testid="unlock-modal-error"
               className="rounded-xl bg-red-50/90 dark:bg-red-950/50 border border-red-300 dark:border-red-800 px-3.5 py-2.5 text-xs font-semibold text-red-800 dark:text-red-200 flex items-start gap-2"
             >
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+              <span>{displayedError}</span>
             </div>
           )}
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isCodeLocked}
             data-testid="unlock-modal-submit-btn"
             className="w-full min-h-[46px] px-4 py-2.5 rounded-xl theme-btn-primary text-sm font-bold shadow-sm disabled:opacity-60 transition-transform active:scale-[0.98]"
           >
-            {isSubmitting ? 'جارٍ التحقق من الكود...' : 'موافق'}
+            {isSubmitting
+              ? 'جارٍ التحقق من الكود...'
+              : isCodeLocked
+                ? 'انتظر 10 دقائق للمحاولة مجدداً'
+                : 'موافق'}
           </button>
         </form>
 

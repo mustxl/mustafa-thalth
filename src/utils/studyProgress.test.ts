@@ -85,7 +85,7 @@ test('Malzama dataset covers all 145 contiguous pages (2..146) across Ch.1..9 wi
     }
 
     const origPageImagePath = getMalzamaPageImage(p);
-    assert.equal(origPageImagePath, `/malzama-pages/page-${p}.jpg`);
+    assert.equal(origPageImagePath, `/malzama-pages/page-${p}.webp`);
     const origDiskPath = path.resolve(process.cwd(), 'public', origPageImagePath.replace(/^\//, ''));
     assert.ok(fs.existsSync(origDiskPath), `Original Malzama page image missing: ${origDiskPath}`);
     assert.ok(fs.statSync(origDiskPath).size > 5000, `Original Malzama page image empty: ${origDiskPath}`);

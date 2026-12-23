@@ -1,19 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CODE_LOCKOUT_DURATION_MS,
+  MAX_CODE_ATTEMPTS,
   PURCHASE_CODE_WHATSAPP_URL,
   SKIPPED_CODE_UID_SESSION_KEY,
   buildStudentInviteLink,
   canAccessHiddenAdminEntry,
+  clearCodeAttemptLockout,
   clearSkippedCodeForUid,
   evaluateAccessCodeForUser,
+  formatCodeLockoutMessage,
+  formatRemainingLockoutCountdown,
   generateDeviceId,
   generateRandomAccessCode,
+  getCodeAttemptLockoutState,
   hasSkippedCodeForUid,
   isAdminEmail,
   isValidAccessCodeFormat,
   markSkippedCodeForUid,
   normalizeAccessCode,
+  recordFailedCodeAttempt,
   type AccessCodeRecord,
 } from './accessCodes.ts';
 
@@ -154,3 +161,72 @@ test('skip-code session helpers bind per UID and clear cleanly', () => {
   assert.equal(hasSkippedCodeForUid('uid-1', mockStore), false);
 });
 
+test('code attempt lockout blocks user for 10 minutes after 5 failed attempts and resets after expiry or success', () => {
+  const mem = new Map<string, string>();
+  const mockStore = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+  };
+
+  assert.equal(MAX_CODE_ATTEMPTS, 5);
+  assert.equal(CODE_LOCKOUT_DURATION_MS, 10 * 60 * 1000);
+
+  const t0 = 1_700_000_000_000;
+  for (let i = 1; i <= 4; i++) {
+    const st = recordFailedCodeAttempt('uid-a', t0 + i * 1000, mockStore);
+    assert.equal(st.isLocked, false);
+    assert.equal(st.failures, i);
+    assert.equal(st.remainingAttempts, 5 - i);
+  }
+
+  // Different UID stays unlocked
+  assert.equal(getCodeAttemptLockoutState('uid-b', t0 + 5000, mockStore).isLocked, false);
+
+  // 5th failed attempt locks for 10 minutes
+  const locked = recordFailedCodeAttempt('uid-a', t0 + 5000, mockStore);
+  assert.equal(locked.isLocked, true);
+  assert.equal(locked.remainingAttempts, 0);
+  assert.equal(locked.remainingMs, CODE_LOCKOUT_DURATION_MS);
+  assert.equal(formatRemainingLockoutCountdown(locked.remainingMs), '10:00');
+  assert.match(formatCodeLockoutMessage(locked.remainingMs), /انتظر 10 دقائق/);
+
+  // Still locked after 9 minutes 59 seconds
+  const almostExpired = getCodeAttemptLockoutState(
+    'uid-a',
+    t0 + 5000 + CODE_LOCKOUT_DURATION_MS - 1000,
+    mockStore
+  );
+  assert.equal(almostExpired.isLocked, true);
+  assert.equal(formatRemainingLockoutCountdown(almostExpired.remainingMs), '00:01');
+
+  // Unlocks automatically after 10 minutes
+  const expired = getCodeAttemptLockoutState(
+    'uid-a',
+    t0 + 5000 + CODE_LOCKOUT_DURATION_MS,
+    mockStore
+  );
+  assert.equal(expired.isLocked, false);
+  assert.equal(expired.failures, 0);
+  assert.equal(expired.remainingAttempts, 5);
+
+  // Clearing lockout after a valid code resets counter immediately
+  recordFailedCodeAttempt('uid-c', t0, mockStore);
+  recordFailedCodeAttempt('uid-c', t0 + 1000, mockStore);
+  clearCodeAttemptLockout('uid-c', mockStore);
+  const afterClear = getCodeAttemptLockoutState('uid-c', t0 + 2000, mockStore);
+  assert.equal(afterClear.isLocked, false);
+  assert.equal(afterClear.failures, 0);
+  assert.equal(afterClear.remainingAttempts, 5);
+
+  // Stale partial failures expire after 10 minutes without locking
+  recordFailedCodeAttempt('uid-d', t0, mockStore);
+  recordFailedCodeAttempt('uid-d', t0 + 1000, mockStore);
+  const stale = getCodeAttemptLockoutState('uid-d', t0 + CODE_LOCKOUT_DURATION_MS + 2000, mockStore);
+  assert.equal(stale.failures, 0);
+  assert.equal(stale.isLocked, false);
+});

@@ -33,7 +33,7 @@ export function getMalzamaPageImage(pageNumber: number): string {
   if (safe === MALZAMA_COVER_PAGE) {
     return '/cover.webp';
   }
-  return `/malzama-pages/page-${safe}.jpg`;
+  return `/malzama-pages/page-${safe}.webp`;
 }
 
 export function getMalzamaChapterStartPage(chapterId: number): number {

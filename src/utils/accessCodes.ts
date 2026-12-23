@@ -285,3 +285,211 @@ export function clearSkippedCodeForUid(
   }
 }
 
+export const CODE_ATTEMPT_LOCKOUT_STORAGE_KEY = 'chem3_code_attempts_v1';
+export const MAX_CODE_ATTEMPTS = 5;
+export const CODE_LOCKOUT_DURATION_MS = 10 * 60 * 1000;
+
+interface StoredCodeAttemptEntry {
+  failures: number;
+  lastFailureAtMs: number;
+  lockedUntilMs: number | null;
+}
+
+export interface CodeAttemptLockoutState {
+  isLocked: boolean;
+  failures: number;
+  remainingAttempts: number;
+  lockedUntilMs: number | null;
+  remainingMs: number;
+}
+
+const memoryCodeAttemptFallback = new Map<string, StoredCodeAttemptEntry>();
+
+function normalizeAttemptKey(uid: string | null | undefined): string {
+  const clean = typeof uid === 'string' ? uid.trim() : '';
+  return clean || '__device__';
+}
+
+function resolveAttemptStorage(
+  explicit?: MinimalSessionStorage | null
+): MinimalSessionStorage | null {
+  if (explicit) return explicit;
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readAttemptMap(
+  explicitStorage?: MinimalSessionStorage | null
+): Record<string, StoredCodeAttemptEntry> {
+  const store = resolveAttemptStorage(explicitStorage);
+  if (!store) {
+    return Object.fromEntries(memoryCodeAttemptFallback.entries());
+  }
+  try {
+    const raw = store.getItem(CODE_ATTEMPT_LOCKOUT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, StoredCodeAttemptEntry> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      const obj = v as Record<string, unknown>;
+      const failures = typeof obj.failures === 'number' && Number.isFinite(obj.failures)
+        ? Math.max(0, Math.floor(obj.failures))
+        : 0;
+      const lastFailureAtMs =
+        typeof obj.lastFailureAtMs === 'number' && Number.isFinite(obj.lastFailureAtMs)
+          ? obj.lastFailureAtMs
+          : 0;
+      const lockedUntilMs =
+        typeof obj.lockedUntilMs === 'number' && Number.isFinite(obj.lockedUntilMs)
+          ? obj.lockedUntilMs
+          : null;
+      result[k] = { failures, lastFailureAtMs, lockedUntilMs };
+    }
+    return result;
+  } catch {
+    return Object.fromEntries(memoryCodeAttemptFallback.entries());
+  }
+}
+
+function writeAttemptMap(
+  map: Record<string, StoredCodeAttemptEntry>,
+  explicitStorage?: MinimalSessionStorage | null
+): void {
+  memoryCodeAttemptFallback.clear();
+  for (const [k, v] of Object.entries(map)) {
+    memoryCodeAttemptFallback.set(k, v);
+  }
+  const store = resolveAttemptStorage(explicitStorage);
+  if (!store) return;
+  try {
+    const keys = Object.keys(map);
+    if (keys.length === 0) {
+      store.removeItem(CODE_ATTEMPT_LOCKOUT_STORAGE_KEY);
+    } else {
+      store.setItem(CODE_ATTEMPT_LOCKOUT_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function buildLockoutState(
+  entry: StoredCodeAttemptEntry | undefined,
+  nowMs: number
+): CodeAttemptLockoutState {
+  if (!entry) {
+    return {
+      isLocked: false,
+      failures: 0,
+      remainingAttempts: MAX_CODE_ATTEMPTS,
+      lockedUntilMs: null,
+      remainingMs: 0,
+    };
+  }
+  if (entry.lockedUntilMs !== null) {
+    if (entry.lockedUntilMs > nowMs) {
+      return {
+        isLocked: true,
+        failures: Math.max(entry.failures, MAX_CODE_ATTEMPTS),
+        remainingAttempts: 0,
+        lockedUntilMs: entry.lockedUntilMs,
+        remainingMs: entry.lockedUntilMs - nowMs,
+      };
+    }
+    return {
+      isLocked: false,
+      failures: 0,
+      remainingAttempts: MAX_CODE_ATTEMPTS,
+      lockedUntilMs: null,
+      remainingMs: 0,
+    };
+  }
+  if (nowMs - entry.lastFailureAtMs >= CODE_LOCKOUT_DURATION_MS) {
+    return {
+      isLocked: false,
+      failures: 0,
+      remainingAttempts: MAX_CODE_ATTEMPTS,
+      lockedUntilMs: null,
+      remainingMs: 0,
+    };
+  }
+  const boundedFailures = Math.min(entry.failures, MAX_CODE_ATTEMPTS);
+  return {
+    isLocked: false,
+    failures: boundedFailures,
+    remainingAttempts: Math.max(0, MAX_CODE_ATTEMPTS - boundedFailures),
+    lockedUntilMs: null,
+    remainingMs: 0,
+  };
+}
+
+export function getCodeAttemptLockoutState(
+  uid: string | null | undefined,
+  nowMs = Date.now(),
+  explicitStorage?: MinimalSessionStorage | null
+): CodeAttemptLockoutState {
+  const key = normalizeAttemptKey(uid);
+  const map = readAttemptMap(explicitStorage);
+  const entry = map[key];
+  const state = buildLockoutState(entry, nowMs);
+  if (entry && state.failures === 0 && !state.isLocked) {
+    delete map[key];
+    writeAttemptMap(map, explicitStorage);
+  }
+  return state;
+}
+
+export function recordFailedCodeAttempt(
+  uid: string | null | undefined,
+  nowMs = Date.now(),
+  explicitStorage?: MinimalSessionStorage | null
+): CodeAttemptLockoutState {
+  const key = normalizeAttemptKey(uid);
+  const map = readAttemptMap(explicitStorage);
+  const current = buildLockoutState(map[key], nowMs);
+  if (current.isLocked) {
+    return current;
+  }
+  const nextFailures = current.failures + 1;
+  const shouldLock = nextFailures >= MAX_CODE_ATTEMPTS;
+  const nextEntry: StoredCodeAttemptEntry = {
+    failures: nextFailures,
+    lastFailureAtMs: nowMs,
+    lockedUntilMs: shouldLock ? nowMs + CODE_LOCKOUT_DURATION_MS : null,
+  };
+  map[key] = nextEntry;
+  writeAttemptMap(map, explicitStorage);
+  return buildLockoutState(nextEntry, nowMs);
+}
+
+export function clearCodeAttemptLockout(
+  uid: string | null | undefined,
+  explicitStorage?: MinimalSessionStorage | null
+): void {
+  const key = normalizeAttemptKey(uid);
+  const map = readAttemptMap(explicitStorage);
+  if (!(key in map)) {
+    memoryCodeAttemptFallback.delete(key);
+    return;
+  }
+  delete map[key];
+  writeAttemptMap(map, explicitStorage);
+}
+
+export function formatRemainingLockoutCountdown(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function formatCodeLockoutMessage(remainingMs: number): string {
+  const countdown = formatRemainingLockoutCountdown(remainingMs);
+  return `تم إدخال رمز التفعيل خطأ ${MAX_CODE_ATTEMPTS} محاولات. انتظر 10 دقائق قبل المحاولة مجدداً (${countdown}).`;
+}

@@ -31,6 +31,7 @@ import {
 } from '../utils/haptics';
 import type { BottomNavPhase } from './HeaderNav';
 import { CylindricalFlipOverlay } from './CylindricalFlipOverlay';
+import { OfflineDownloadButton } from './OfflineDownloadButton';
 const ChannelFeedModal = lazy(() =>
   import('./ChannelFeedModal').then((mod) => ({ default: mod.ChannelFeedModal }))
 );
@@ -1256,6 +1257,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               <span>أختبر معلوماتك</span>
             </button>
 
+            <OfflineDownloadButton
+              isLimitedAccess={isLimitedAccess}
+              onRequestUnlock={onRequestUnlock}
+              variant="rail"
+            />
+
             {/* View Layout Switcher for Wide / TV / Landscape Screens (Single Page Full-Width vs Fit Whole Page) */}
             <div className="space-y-1.5">
               <div
@@ -1464,6 +1471,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             >
               <span>أختبر معلوماتك</span>
             </button>
+
+            <OfflineDownloadButton
+              isLimitedAccess={isLimitedAccess}
+              onRequestUnlock={onRequestUnlock}
+              variant="toolbar"
+            />
 
             {renderLinksStrip(false)}
           </div>
