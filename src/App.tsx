@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { BookOpen, FileText } from 'lucide-react';
+import { Analytics } from '@vercel/analytics/react';
 import { HeaderNav, type AppTab, type BottomNavPhase } from './components/HeaderNav';
 import type { LabTool } from './components/LabsView';
 import { AuthGateView } from './components/AuthGateView';
@@ -789,6 +790,7 @@ export default function App() {
             </Suspense>
           )}
       </div>
+      <Analytics />
     </MotionConfig>
   );
 }
