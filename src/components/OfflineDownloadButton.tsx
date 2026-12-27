@@ -57,9 +57,15 @@ export const OfflineDownloadButton: React.FC<OfflineDownloadButtonProps> = ({
 
   useEffect(() => {
     isMountedRef.current = true;
-    void checkCacheStatus();
+    if (typeof window === 'undefined') return () => {
+      isMountedRef.current = false;
+    };
+    const timer = window.setTimeout(() => {
+      void checkCacheStatus();
+    }, 350);
     return () => {
       isMountedRef.current = false;
+      window.clearTimeout(timer);
       abortControllerRef.current?.abort();
     };
   }, [checkCacheStatus]);
@@ -103,13 +109,20 @@ export const OfflineDownloadButton: React.FC<OfflineDownloadButtonProps> = ({
     setStatusMessage(null);
     warmLazyAppChunks();
 
+    let lastRenderedPercent = -1;
     try {
       const result = await downloadMalzamaForOffline({
         signal: controller.signal,
         onProgress: (progress) => {
           if (!isMountedRef.current) return;
-          setCachedCount(progress.cachedCount);
-          setTotalCount(progress.totalCount);
+          if (
+            progress.percent !== lastRenderedPercent ||
+            progress.cachedCount >= progress.totalCount
+          ) {
+            lastRenderedPercent = progress.percent;
+            setCachedCount(progress.cachedCount);
+            setTotalCount(progress.totalCount);
+          }
         },
       });
       if (!isMountedRef.current) return;

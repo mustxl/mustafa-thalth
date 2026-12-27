@@ -155,6 +155,21 @@ export function clearVerifiedOfflineGrant(explicitStorage?: MinimalStorage | nul
   }
 }
 
+async function getCachedPathnames(cache: Cache): Promise<Set<string>> {
+  const keys = await cache.keys();
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const pathSet = new Set<string>();
+  for (const request of keys) {
+    try {
+      const parsed = new URL(request.url, origin || 'http://localhost');
+      pathSet.add(parsed.pathname);
+    } catch {
+      pathSet.add(request.url);
+    }
+  }
+  return pathSet;
+}
+
 export async function getOfflineMalzamaStatus(
   urls: string[] = getMalzamaOfflineUrls()
 ): Promise<OfflineCacheStatus> {
@@ -162,10 +177,10 @@ export async function getOfflineMalzamaStatus(
     return { cachedCount: 0, totalCount: urls.length, isComplete: false };
   }
   const cache = await window.caches.open(MALZAMA_PAGES_CACHE_NAME);
+  const cachedPaths = await getCachedPathnames(cache);
   let cachedCount = 0;
   for (const url of urls) {
-    const match = await cache.match(url);
-    if (match) {
+    if (cachedPaths.has(url)) {
       cachedCount += 1;
     }
   }
@@ -196,22 +211,23 @@ export async function downloadMalzamaForOffline(options: {
   }
 
   const cache = await window.caches.open(MALZAMA_PAGES_CACHE_NAME);
+  const cachedPaths = await getCachedPathnames(cache);
   const missingUrls: string[] = [];
   let cachedCount = 0;
 
+  if (options.signal?.aborted) {
+    return {
+      cachedCount: 0,
+      totalCount,
+      failedCount: 0,
+      percent: 0,
+      aborted: true,
+      isComplete: false,
+    };
+  }
+
   for (const url of urls) {
-    if (options.signal?.aborted) {
-      return {
-        cachedCount,
-        totalCount,
-        failedCount: 0,
-        percent: computeDownloadPercent(cachedCount, totalCount),
-        aborted: true,
-        isComplete: false,
-      };
-    }
-    const existing = await cache.match(url);
-    if (existing) {
+    if (cachedPaths.has(url)) {
       cachedCount += 1;
     } else {
       missingUrls.push(url);
@@ -251,7 +267,7 @@ export async function downloadMalzamaForOffline(options: {
           if (!response.ok) {
             failedCount += 1;
           } else {
-            await cache.put(url, response.clone());
+            await cache.put(url, response);
             cachedCount += 1;
           }
         } catch (err) {

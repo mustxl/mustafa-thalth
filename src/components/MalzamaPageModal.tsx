@@ -86,7 +86,7 @@ export const MalzamaPageModal: React.FC<MalzamaPageModalProps> = ({
               : `أسئلة واختبار صفحة ${currentPageNum}`
           }
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-md p-3 sm:p-6 flex items-center justify-center"
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[2px] p-3 sm:p-6 flex items-center justify-center"
         >
           <motion.div
             initial={{ opacity: 0, y: 10, scale: 0.98 }}
@@ -94,7 +94,7 @@ export const MalzamaPageModal: React.FC<MalzamaPageModalProps> = ({
             exit={{ opacity: 0, y: 6, scale: 0.98 }}
             transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[88dvh] rounded-2xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-2xl border border-white/80 dark:border-white/15 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-3xl max-h-[88dvh] rounded-2xl bg-white/[0.97] dark:bg-slate-900/[0.97] border border-white/80 dark:border-white/15 shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Modal Header */}
             <div className="px-4 sm:px-6 py-3.5 border-b border-white/55 dark:border-white/10 space-y-2.5 shrink-0">

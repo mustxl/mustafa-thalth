@@ -303,6 +303,9 @@ export default function App() {
     setAnnouncementsRetryNonce((n) => n + 1);
   }, []);
 
+  const latestProgressRef = useRef<StudyProgressState>(progress);
+  latestProgressRef.current = progress;
+
   useEffect(() => {
     const root = document.documentElement;
     if (progress.theme === 'dark') {
@@ -311,8 +314,28 @@ export default function App() {
       root.classList.remove('dark');
     }
     root.setAttribute('data-color-theme', progress.colorTheme);
-    saveProgressToStorage(progress);
+  }, [progress.theme, progress.colorTheme]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveProgressToStorage(latestProgressRef.current);
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [progress]);
+
+  useEffect(() => {
+    const flushProgress = () => {
+      saveProgressToStorage(latestProgressRef.current);
+    };
+    window.addEventListener('pagehide', flushProgress);
+    window.addEventListener('beforeunload', flushProgress);
+    return () => {
+      window.removeEventListener('pagehide', flushProgress);
+      window.removeEventListener('beforeunload', flushProgress);
+    };
+  }, []);
 
   const handleToggleTheme = useCallback(() => {
     setProgress((prev) => ({
@@ -506,29 +529,37 @@ export default function App() {
     setProgress((prev) => resetMalzamaPageAnswers(prev, questionIds));
   }, []);
 
-  // Idle-prefetch LabsView chunk for full-access students
+  // Relaxed idle-prefetch for LabsView only; quiz dataset loads on demand or offline download to avoid entry lag
   useEffect(() => {
     if (!isAppEntered || isLimitedAccess || typeof window === 'undefined') return;
-    const warmChunks = () => {
-      void import('./components/LabsView');
-      void import('./components/MalzamaPageModal');
+    let cancelled = false;
+    const warmLabs = () => {
+      if (!cancelled) {
+        void import('./components/LabsView');
+      }
     };
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
+    const timer = window.setTimeout(() => {
+      const w = window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      };
+      if (typeof w.requestIdleCallback === 'function') {
+        w.requestIdleCallback(warmLabs, { timeout: 2000 });
+      } else {
+        warmLabs();
+      }
+    }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
     };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(warmChunks, { timeout: 1200 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(warmChunks, 500);
-    return () => window.clearTimeout(timer);
   }, [isAppEntered, isLimitedAccess]);
 
   const isChaptersFullscreen = isAppEntered && isMalzamaFullscreen && activeTab === 'chapters';
   const mobileNavPhase: BottomNavPhase =
     isAppEntered && activeTab === 'chapters' ? chaptersBottomNavPhase : 'visible';
   const ambientMesh = AMBIENT_MESH_STYLES[progress.colorTheme] ?? AMBIENT_MESH_STYLES.sky;
+
+  const pauseHeavyAmbient = isAppEntered && activeTab === 'chapters';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -537,36 +568,36 @@ export default function App() {
           isAppEntered && activeTab === 'chapters' ? 'h-dvh overflow-hidden' : 'min-h-screen overflow-x-clip'
         }`}
       >
-        {/* Ambient Translucent Canvas Mesh for Glassmorphism */}
+        {/* Ambient Translucent Canvas Mesh for Glassmorphism (static while reading booklet to save mobile GPU) */}
         <div
           aria-hidden="true"
           className={`pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-gradient-to-br transition-colors duration-500 ${ambientMesh.canvas}`}
         >
-          {progress.colorTheme === 'liquid' && (
+          {progress.colorTheme === 'liquid' && !pauseHeavyAmbient && (
             <div className="liquid-mesh-sheet absolute -inset-[60%]" />
           )}
           <div
             className={`absolute -top-24 -right-20 w-[24rem] h-[24rem] rounded-full transition-colors duration-500 ${
-              progress.colorTheme === 'liquid'
+              progress.colorTheme === 'liquid' && !pauseHeavyAmbient
                 ? 'blur-2xl bg-sky-400/55 dark:bg-sky-500/35 animate-liquid-aurora-a'
-                : `blur-3xl ${ambientMesh.blob1}`
+                : `blur-2xl ${ambientMesh.blob1}`
             }`}
           />
           <div
             className={`absolute top-1/3 -left-24 w-[24rem] h-[24rem] rounded-full transition-colors duration-500 ${
-              progress.colorTheme === 'liquid'
+              progress.colorTheme === 'liquid' && !pauseHeavyAmbient
                 ? 'blur-2xl bg-violet-400/55 dark:bg-purple-500/38 animate-liquid-aurora-b'
-                : `blur-3xl ${ambientMesh.blob2}`
+                : `blur-2xl ${ambientMesh.blob2}`
             }`}
           />
           <div
             className={`absolute -bottom-24 right-1/4 w-[26rem] h-[26rem] rounded-full transition-colors duration-500 ${
-              progress.colorTheme === 'liquid'
+              progress.colorTheme === 'liquid' && !pauseHeavyAmbient
                 ? 'blur-2xl bg-pink-400/50 dark:bg-fuchsia-500/32 animate-liquid-aurora-c'
-                : `blur-3xl ${ambientMesh.blob3}`
+                : `blur-2xl ${ambientMesh.blob3}`
             }`}
           />
-          {progress.colorTheme === 'liquid' && (
+          {progress.colorTheme === 'liquid' && !pauseHeavyAmbient && (
             <>
               <div className="absolute top-[10%] left-[15%] w-[18rem] h-[18rem] rounded-full blur-2xl bg-teal-300/50 dark:bg-cyan-500/28 animate-liquid-aurora-c" />
               <div className="absolute bottom-[12%] left-[10%] w-[20rem] h-[20rem] rounded-full blur-2xl bg-rose-300/50 dark:bg-rose-500/28 animate-liquid-aurora-a" />

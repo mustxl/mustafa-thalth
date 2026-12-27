@@ -286,6 +286,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
   useEffect(() => {
     const synced = clampMalzamaViewerPage(initialPageNumber);
+    if (synced === currentPageRef.current) return;
     currentPageRef.current = synced;
     setCurrentPageNum(synced);
   }, [initialPageNumber]);
@@ -379,18 +380,28 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     }
   }, []);
 
-  // Preload current page +-2 so swipe targets are already GPU-decoded on mobile
+  // Stagger neighbor image preloading so entering or flipping the booklet stays smooth at 60 FPS
   useEffect(() => {
-    const neighbors = [
-      currentPageNum - 1,
-      currentPageNum,
-      currentPageNum + 1,
-      currentPageNum + 2,
-      currentPageNum - 2,
-    ];
-    for (const n of neighbors) {
-      preloadPageImage(n);
-    }
+    if (typeof window === 'undefined') return;
+    const nearNeighbors = [currentPageNum + 1, currentPageNum - 1];
+    const farNeighbors = [currentPageNum + 2, currentPageNum - 2];
+
+    const nearTimer = window.setTimeout(() => {
+      for (const n of nearNeighbors) {
+        preloadPageImage(n);
+      }
+    }, 220);
+
+    const farTimer = window.setTimeout(() => {
+      for (const n of farNeighbors) {
+        preloadPageImage(n);
+      }
+    }, 700);
+
+    return () => {
+      window.clearTimeout(nearTimer);
+      window.clearTimeout(farTimer);
+    };
   }, [currentPageNum, preloadPageImage]);
 
   useEffect(() => {
@@ -1006,8 +1017,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
   const isUnderlyingLoaded = Boolean(loadedPages[underlyingPage]);
   const isUnderlyingFailed = Boolean(failedPages[underlyingPage]);
-  const isActiveFrontLoaded = activeTurn ? Boolean(loadedPages[activeTurn.frontPage]) : false;
-  const frontTakesFlowSlot = Boolean(activeTurn && !isUnderlyingLoaded && isActiveFrontLoaded);
+  const pageAspectRatio =
+    underlyingPage === MALZAMA_COVER_PAGE ? '1200 / 1806' : '1157 / 1637';
   const activeFrontRetryCount = activeTurn ? (imageRetryMap[activeTurn.frontPage] ?? 0) : 0;
   const activeFrontImgSrc = activeTurn
     ? activeFrontRetryCount > 0
@@ -1147,7 +1158,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       data-testid="malzama-fullscreen-viewer"
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
-      className={`malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex select-none transition-[padding] duration-700 ease-in-out ${
+      className={`malzama-protected relative flex-1 min-h-0 w-full overflow-hidden flex select-none ${
         isFullscreenMode
           ? 'flex-col p-0.5 sm:p-2'
           : isWideLandscape
@@ -1179,10 +1190,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             onPointerDown={() => onRevealBottomNav?.()}
             className={`fixed bottom-2.5 left-1/2 -translate-x-1/2 z-40 rounded-2xl glass-nav border px-2 py-1 shadow-lg flex items-center gap-1.5 ${
               isBottomNavHidden
-                ? 'translate-y-16 opacity-0 pointer-events-none transition-all duration-700 ease-in-out'
+                ? 'translate-y-16 opacity-0 pointer-events-none transition-[transform,opacity] duration-500 ease-in-out'
                 : isBottomNavTranslucent
-                  ? 'translate-y-0 opacity-30 transition-all duration-500 ease-out'
-                  : 'translate-y-0 opacity-100 transition-all duration-500 ease-out'
+                  ? 'translate-y-0 opacity-30 transition-[transform,opacity] duration-300 ease-out'
+                  : 'translate-y-0 opacity-100 transition-[transform,opacity] duration-300 ease-out'
             }`}
           >
             <button
@@ -1510,6 +1521,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             data-testid="malzama-original-page"
             style={{
               ...(isWideLandscape ? widthZoomStyle : { width: '100%' }),
+              aspectRatio: pageAspectRatio,
               rotateY: resistAngle,
               transformOrigin: 'right center',
             }}
@@ -1521,11 +1533,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               <div
                 data-testid="malzama-page-loading"
                 aria-label={`جارٍ تحميل صفحة ${underlyingPage}`}
-                className={
-                  frontTakesFlowSlot
-                    ? 'absolute inset-0 z-[1] skeleton-shimmer rounded-[inherit] flex flex-col items-center justify-center gap-3 p-6 text-center'
-                    : 'w-full min-h-[320px] z-[3] skeleton-shimmer rounded-[inherit] flex flex-col items-center justify-center gap-3 p-6 text-center'
-                }
+                className="absolute inset-0 z-[1] bg-white skeleton-shimmer rounded-[inherit] flex flex-col items-center justify-center gap-3 p-6 text-center"
               >
                 <div className="w-28 h-3 rounded-full bg-slate-300/60 dark:bg-slate-600/50" />
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
@@ -1560,20 +1568,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             )}
             {cachedBasePages.map((pg) => {
               const isUnder = pg === underlyingPage;
-              const isFront = activeTurn ? pg === activeTurn.frontPage : false;
               const isFailed = Boolean(failedPages[pg]);
               const retryCount = imageRetryMap[pg] ?? 0;
               const imgSrc =
                 retryCount > 0 ? `${getMalzamaPageImage(pg)}?retry=${retryCount}` : getMalzamaPageImage(pg);
-              let imgClass = 'pointer-events-none absolute inset-0 z-0 w-full h-full object-contain opacity-0';
-              if (isFront && frontTakesFlowSlot && !isFailed) {
-                // Keep card layout height stable while 3D cylinder sheet renders frontPage above
-                imgClass = 'pointer-events-none relative z-[1] w-full h-auto block opacity-0';
-              } else if (isUnder && !isFailed) {
-                imgClass = frontTakesFlowSlot
-                  ? 'pointer-events-none absolute inset-0 z-[2] w-full h-full object-contain rounded-[inherit] block contrast-[1.02]'
-                  : 'pointer-events-none relative z-[2] w-full h-auto rounded-[inherit] block contrast-[1.02]';
-              }
+              const imgClass =
+                isUnder && !isFailed
+                  ? 'pointer-events-none absolute inset-0 z-[2] w-full h-full object-contain rounded-[inherit] block opacity-100'
+                  : 'pointer-events-none absolute inset-0 z-0 w-full h-full object-contain opacity-0';
               return (
                 <img
                   key={`${pg}-${retryCount}`}
@@ -1613,12 +1615,15 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
               >
                 <div
                   ref={pageCardRef}
-                  className={`relative rounded-xl sm:rounded-2xl border border-white/80 dark:border-white/15 bg-white shadow-[0_14px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_18px_46px_rgba(0,0,0,0.58)] flex items-center justify-center ${
+                  style={{
+                    aspectRatio: pageAspectRatio,
+                    width:
+                      underlyingPage === MALZAMA_COVER_PAGE
+                        ? 'min(calc(100cqw - 4px), calc((100cqh - 4px) * 1200 / 1806))'
+                        : 'min(calc(100cqw - 4px), calc((100cqh - 4px) * 1157 / 1637))',
+                  }}
+                  className={`relative max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)] rounded-xl sm:rounded-2xl border border-white/80 dark:border-white/15 bg-white shadow-[0_14px_36px_rgba(15,23,42,0.16)] dark:shadow-[0_18px_46px_rgba(0,0,0,0.58)] flex items-center justify-center ${
                     activeTurn ? 'overflow-visible' : 'overflow-hidden'
-                  } ${
-                    !isUnderlyingLoaded && !frontTakesFlowSlot
-                      ? 'w-[min(86vw,430px)] h-[min(60dvh,560px)] max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)]'
-                      : ''
                   }`}
                 >
                   {/* Realistic book spine crease on the right edge (RTL binding) */}
@@ -1630,7 +1635,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                     <div
                       data-testid="malzama-page-loading"
                       aria-label={`جارٍ تحميل صفحة ${underlyingPage}`}
-                      className="absolute inset-0 z-[1] rounded-[inherit] skeleton-shimmer flex flex-col items-center justify-center gap-3 p-6 text-center"
+                      className="absolute inset-0 z-[1] bg-white rounded-[inherit] skeleton-shimmer flex flex-col items-center justify-center gap-3 p-6 text-center"
                     >
                       <div className="w-28 h-3 rounded-full bg-slate-300/60 dark:bg-slate-600/50" />
                       <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
@@ -1670,21 +1675,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   )}
                   {cachedBasePages.map((pg) => {
                     const isUnder = pg === underlyingPage;
-                    const isFront = activeTurn ? pg === activeTurn.frontPage : false;
                     const isFailed = Boolean(failedPages[pg]);
                     const retryCount = imageRetryMap[pg] ?? 0;
                     const imgSrc =
                       retryCount > 0 ? `${getMalzamaPageImage(pg)}?retry=${retryCount}` : getMalzamaPageImage(pg);
-                    let imgClass =
-                      'pointer-events-none absolute inset-0 z-0 max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)] w-full h-full object-contain opacity-0';
-                    if (isFront && frontTakesFlowSlot && !isFailed) {
-                      imgClass =
-                        'pointer-events-none relative z-[1] max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)] w-auto h-auto object-contain block opacity-0';
-                    } else if (isUnder && !isFailed) {
-                      imgClass = frontTakesFlowSlot
-                        ? 'pointer-events-none absolute inset-0 z-[2] w-full h-full object-contain rounded-[inherit] block contrast-[1.02]'
-                        : 'pointer-events-none relative z-[2] max-h-[calc(100cqh-4px)] max-w-[calc(100cqw-4px)] w-auto h-auto object-contain rounded-[inherit] block contrast-[1.02]';
-                    }
+                    const imgClass =
+                      isUnder && !isFailed
+                        ? 'pointer-events-none absolute inset-0 z-[2] w-full h-full object-contain rounded-[inherit] block opacity-100'
+                        : 'pointer-events-none absolute inset-0 z-0 w-full h-full object-contain opacity-0';
                     return (
                       <img
                         key={`${pg}-${retryCount}`}
@@ -1719,10 +1717,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           onPointerDown={() => onRevealBottomNav?.()}
           className={`shrink-0 w-full z-20 overflow-hidden ${
             isBottomNavHidden
-              ? 'max-h-0 opacity-0 translate-y-8 pointer-events-none px-1.5 py-0 transition-all duration-700 ease-in-out'
+              ? 'max-h-0 opacity-0 translate-y-8 pointer-events-none px-1.5 py-0 transition-[transform,opacity] duration-300 ease-in-out'
               : isBottomNavTranslucent
-                ? 'max-h-36 opacity-30 translate-y-0 px-1.5 sm:px-4 pt-0.5 pb-1 transition-all duration-500 ease-out'
-                : 'max-h-36 opacity-100 translate-y-0 px-1.5 sm:px-4 pt-0.5 pb-1 transition-all duration-500 ease-out'
+                ? 'max-h-36 opacity-30 translate-y-0 px-1.5 sm:px-4 pt-0.5 pb-1 transition-[transform,opacity] duration-300 ease-out'
+                : 'max-h-36 opacity-100 translate-y-0 px-1.5 sm:px-4 pt-0.5 pb-1 transition-[transform,opacity] duration-300 ease-out'
           }`}
         >
           <div className="max-w-4xl mx-auto flex flex-col md:flex-row items-center justify-between gap-1 md:gap-2 px-2 py-1 rounded-2xl glass-nav border shadow-sm">

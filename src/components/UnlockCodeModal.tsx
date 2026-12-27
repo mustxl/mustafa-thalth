@@ -212,7 +212,7 @@ export const UnlockCodeModal: React.FC<UnlockCodeModalProps> = ({
           <span className="flex-1 h-px bg-slate-300/60 dark:bg-slate-700/60" />
         </div>
 
-        <div className="rounded-xl glass-subtle p-3.5 flex items-center justify-between gap-3">
+        <div className="rounded-xl glass-subtle p-3.5 flex flex-col gap-2.5">
           <div className="min-w-0">
             <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
               شراء الكود
@@ -226,13 +226,13 @@ export const UnlockCodeModal: React.FC<UnlockCodeModalProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             data-testid="unlock-modal-buy-link"
-            aria-label="شراء الكود عبر واتساب"
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm shrink-0 transition-transform active:scale-[0.97]"
+            aria-label="شراء كود الملزمة بسعر 3,000 دينار عبر واتساب"
+            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm text-center transition-transform active:scale-[0.97]"
           >
             <span aria-hidden="true" className="text-base leading-none">
               🛒
             </span>
-            <span>شراء الكود</span>
+            <span>شراء كود الملزمة بسعر 3,000 دينار</span>
           </a>
         </div>
       </div>

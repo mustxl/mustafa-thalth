@@ -300,4 +300,3 @@ export const CylindricalFlipOverlay: React.FC<CylindricalFlipOverlayProps> = Rea
     );
   }
 );
-

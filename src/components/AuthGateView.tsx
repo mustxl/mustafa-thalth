@@ -403,10 +403,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               data-testid="gate-buy-code-link"
-              className="w-full min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600/95 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-transform active:scale-[0.98]"
+              aria-label="شراء كود الملزمة بسعر 3,000 دينار عبر واتساب"
+              className="w-full min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600/95 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 text-center shadow-xs transition-transform active:scale-[0.98]"
             >
               <span aria-hidden="true">🛒</span>
-              <span>شراء الكود عبر واتساب</span>
+              <span>شراء كود الملزمة بسعر 3,000 دينار</span>
             </a>
           </div>
         ) : (
